@@ -16,10 +16,32 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    if (error instanceof Error) {
+      try {
+        const parsed = JSON.parse(error.message) as {
+          error?: string;
+          operationType?: string;
+          path?: string | null;
+        };
+        if (parsed && typeof parsed.error === 'string' && parsed.operationType) {
+          return {
+            hasError: true,
+            errorMessage: `Database permission or sync error during ${parsed.operationType}${
+              parsed.path ? ` (${parsed.path})` : ''
+            }: ${parsed.error}`,
+          };
+        }
+      } catch {
+        // Not structured JSON; fall through to standard message
+      }
+      return {
+        hasError: true,
+        errorMessage: error.message,
+      };
+    }
     return {
       hasError: true,
-      errorMessage:
-        error instanceof Error ? error.message : 'An unexpected rendering error occurred.',
+      errorMessage: 'An unexpected rendering error occurred.',
     };
   }
 

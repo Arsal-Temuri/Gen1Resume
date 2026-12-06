@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ApprovalStatus,
   CareerFact,
@@ -29,7 +29,12 @@ import {
   retireFactId,
 } from '../utils/factIds';
 import { createSampleCsGraduateProfile } from '../data/sampleProfile';
-import { loadStoredProfile, saveStoredProfile } from '../services/storageService';
+import { loadStoredProfile } from '../services/storageService';
+import {
+  deleteCloudMasterProfile,
+  loadCloudMasterProfile,
+  saveCloudMasterProfile,
+} from '../services/firestoreService';
 
 export interface ProfileStats {
   totalFacts: number;
@@ -40,16 +45,101 @@ export interface ProfileStats {
   isReadyForTailoring: boolean;
 }
 
-export function useMasterProfile() {
-  const initialLoad = useMemo(() => loadStoredProfile(), []);
-  const [profile, setProfileState] = useState<MasterProfile | null>(initialLoad.data);
-  const [storageWarning, setStorageWarning] = useState<string | null>(
-    initialLoad.corrupted ? initialLoad.warning ?? 'Stored Master Profile was corrupted.' : null
-  );
+export function useMasterProfile(userUid: string | null, isSuspended = false) {
+  const [profile, setProfileState] = useState<MasterProfile | null>(null);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [localDraftCandidate, setLocalDraftCandidate] = useState<MasterProfile | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const persistProfileRef = useRef<(next: MasterProfile | null) => void>(() => {});
+
+  useEffect(() => {
+    persistProfileRef.current = (next: MasterProfile | null) => {
+      if (!userUid || isSuspended) return;
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (!next) {
+        void deleteCloudMasterProfile(userUid).catch((err) => {
+          setStorageWarning(
+            err instanceof Error ? err.message : 'Unable to clear cloud Master Profile Vault.'
+          );
+        });
+        return;
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        void saveCloudMasterProfile(userUid, next).catch((err) => {
+          setStorageWarning(
+            err instanceof Error ? err.message : 'Unable to sync Master Profile Vault to cloud.'
+          );
+        });
+      }, 350);
+    };
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [userUid, isSuspended]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!userUid) {
+      setProfileState(null);
+      setLocalDraftCandidate(null);
+      setStorageWarning(null);
+      setCloudLoading(false);
+      return;
+    }
+
+    setCloudLoading(true);
+    void loadCloudMasterProfile(userUid)
+      .then(({ profile: cloudProfile, exists }) => {
+        if (cancelled) return;
+        if (exists && cloudProfile) {
+          setProfileState(cloudProfile);
+          setLocalDraftCandidate(null);
+        } else {
+          setProfileState(null);
+          const local = loadStoredProfile();
+          if (local.data && !local.corrupted) {
+            setLocalDraftCandidate(local.data);
+          } else {
+            setLocalDraftCandidate(null);
+          }
+        }
+        setCloudLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setStorageWarning(
+          err instanceof Error ? err.message : 'Unable to load your cloud Master Profile Vault.'
+        );
+        setCloudLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userUid]);
 
   const commitProfile = useCallback((next: MasterProfile | null) => {
     setProfileState(next);
-    saveStoredProfile(next);
+    if (next) setLocalDraftCandidate(null);
+    persistProfileRef.current(next);
+  }, []);
+
+  const importLocalDraftToCloud = useCallback(() => {
+    if (!localDraftCandidate) return;
+    commitProfile(localDraftCandidate);
+  }, [localDraftCandidate, commitProfile]);
+
+  const dismissLocalDraft = useCallback(() => {
+    setLocalDraftCandidate(null);
   }, []);
 
   const replaceFromExtracted = useCallback(
@@ -114,7 +204,7 @@ export function useMasterProfile() {
             },
           },
         };
-        saveStoredProfile(updated);
+        persistProfileRef.current(updated);
         return updated;
       });
     },
@@ -137,7 +227,7 @@ export function useMasterProfile() {
         updatedAt: now,
         facts: nextFacts,
       };
-      saveStoredProfile(updated);
+      persistProfileRef.current(updated);
       return updated;
     });
   }, []);
@@ -198,7 +288,7 @@ export function useMasterProfile() {
           },
         },
       };
-      saveStoredProfile(updated);
+      persistProfileRef.current(updated);
       return updated;
     });
   }, []);
@@ -255,7 +345,7 @@ export function useMasterProfile() {
         facts: nextFacts,
         idCounters: nextCounters,
       };
-      saveStoredProfile(updated);
+      persistProfileRef.current(updated);
       return updated;
     });
   }, []);
@@ -310,7 +400,7 @@ export function useMasterProfile() {
             facts: nextFacts,
             idCounters: retireFactId(base.idCounters, existingFactId),
           };
-          saveStoredProfile(updated);
+          persistProfileRef.current(updated);
           return updated;
         }
 
@@ -331,7 +421,7 @@ export function useMasterProfile() {
               },
             },
           };
-          saveStoredProfile(updated);
+          persistProfileRef.current(updated);
           return updated;
         }
 
@@ -361,7 +451,7 @@ export function useMasterProfile() {
           },
           idCounters: alloc.counters,
         };
-        saveStoredProfile(updated);
+        persistProfileRef.current(updated);
         return updated;
       });
     },
@@ -415,7 +505,7 @@ export function useMasterProfile() {
             },
             idCounters: counters,
           };
-          saveStoredProfile(updated);
+          persistProfileRef.current(updated);
           return updated;
         }
 
@@ -451,7 +541,7 @@ export function useMasterProfile() {
             },
             idCounters: counters,
           };
-          saveStoredProfile(updated);
+          persistProfileRef.current(updated);
           return updated;
         }
 
@@ -487,7 +577,7 @@ export function useMasterProfile() {
             },
             idCounters: counters,
           };
-          saveStoredProfile(updated);
+          persistProfileRef.current(updated);
           return updated;
         }
 
@@ -521,7 +611,7 @@ export function useMasterProfile() {
             },
             idCounters: counters,
           };
-          saveStoredProfile(updated);
+          persistProfileRef.current(updated);
           return updated;
         }
 
@@ -612,7 +702,7 @@ export function useMasterProfile() {
           facts: nextFacts,
           idCounters: counters,
         };
-        saveStoredProfile(updated);
+        persistProfileRef.current(updated);
         return updated;
       });
     },
@@ -693,7 +783,7 @@ export function useMasterProfile() {
           facts: nextFacts,
           idCounters: counters,
         };
-        saveStoredProfile(updated);
+        persistProfileRef.current(updated);
         return updated;
       });
     },
@@ -762,7 +852,7 @@ export function useMasterProfile() {
           },
           idCounters: counters,
         };
-        saveStoredProfile(updated);
+        persistProfileRef.current(updated);
         return updated;
       });
     },
@@ -823,7 +913,7 @@ export function useMasterProfile() {
           },
           idCounters: alloc.counters,
         };
-        saveStoredProfile(updated);
+        persistProfileRef.current(updated);
         return updated;
       });
 
@@ -877,6 +967,10 @@ export function useMasterProfile() {
   return {
     profile,
     stats,
+    cloudLoading,
+    localDraftCandidate,
+    importLocalDraftToCloud,
+    dismissLocalDraft,
     storageWarning,
     clearStorageWarning: () => setStorageWarning(null),
     commitProfile,

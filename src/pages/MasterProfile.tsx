@@ -20,6 +20,7 @@ import type {
   ProfileSection,
   SkillCategory,
 } from '../types/profile';
+import type { EffectiveEntitlements, UsageActionType } from '../types/rbac';
 import { CREDENTIAL_CATEGORIES, SKILL_CATEGORIES } from '../types/profile';
 import type { MergeProfileResult } from '../utils/factIds';
 import { FactCard } from '../components/profile/FactCard';
@@ -107,6 +108,9 @@ export const MasterProfilePage: React.FC<{
     detail: string;
   }) => string | null;
   onGoToStudio: () => void;
+  onGoToPlans: () => void;
+  entitlements: EffectiveEntitlements;
+  onRecordAiUsage: (action: UsageActionType, targetLabel: string) => Promise<void>;
   onNotify: (
     title: string,
     opts?: { description?: string; tone?: 'neutral' | 'success' | 'warning' | 'error' }
@@ -128,6 +132,9 @@ export const MasterProfilePage: React.FC<{
   onAddEducationEntry,
   onAddCredentialEntry,
   onGoToStudio,
+  onGoToPlans,
+  entitlements,
+  onRecordAiUsage,
   onNotify,
 }) => {
   const [showIntake, setShowIntake] = useState(!profile);
@@ -380,6 +387,9 @@ export const MasterProfilePage: React.FC<{
       {(!profile || showIntake) && (
         <ProfileIntakePanel
           hasExistingProfile={Boolean(profile)}
+          entitlements={entitlements}
+          onRecordAiUsage={onRecordAiUsage}
+          onGoToPlans={onGoToPlans}
           onExtracted={(data, source, importMode) => {
             if (importMode === 'merge' && profile) {
               const merged = onMergeFromExtracted(data, source);

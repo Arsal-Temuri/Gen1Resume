@@ -7,6 +7,7 @@ import {
   FileText,
   History,
   Loader2,
+  Lock,
   Redo2,
   Save,
   ShieldCheck,
@@ -17,6 +18,7 @@ import type { ProfileStats } from '../hooks/useMasterProfile';
 import type { AuditReport, ExportSafetyCheckResult } from '../types/audit';
 import type { UserEditRecord, VersionSnapshot } from '../types/history';
 import type { CareerFact, MasterProfile } from '../types/profile';
+import type { EffectiveEntitlements, UsageActionType } from '../types/rbac';
 import type {
   GeneratedResume,
   JobDescription,
@@ -108,6 +110,9 @@ export const TailoringStudio: React.FC<{
     userEdits: UserEditRecord[];
   }) => VersionSnapshot;
   onGoToProfile: () => void;
+  onGoToPlans: () => void;
+  entitlements: EffectiveEntitlements;
+  onRecordAiUsage: (action: UsageActionType, targetLabel: string) => Promise<void>;
   onNotify: (
     title: string,
     opts?: { description?: string; tone?: 'neutral' | 'success' | 'warning' | 'error' }
@@ -119,6 +124,9 @@ export const TailoringStudio: React.FC<{
   onWorkspaceChange,
   onSaveVersion,
   onGoToProfile,
+  onGoToPlans,
+  entitlements,
+  onRecordAiUsage,
   onNotify,
 }) => {
   const [rightMode, setRightMode] = useState<'audit' | 'preview'>('audit');
@@ -262,6 +270,7 @@ export const TailoringStudio: React.FC<{
   const canTailor =
     Boolean(profile) &&
     profileStats.approvedFacts > 0 &&
+    entitlements.canRunAiOperations &&
     workspace.jobDescription.rawText.trim().length >= 30 &&
     !isGenerating &&
     !isReauditing;
@@ -312,15 +321,35 @@ export const TailoringStudio: React.FC<{
         controller.signal
       );
 
-      const saved = onSaveVersion({
-        jobDescription: workspace.jobDescription,
-        resume: result.resume,
-        sourceFactIds: result.sourceFactIds,
-        auditReport: result.auditReport,
-        matchScoreResult: result.matchScoreResult,
-        profileFacts: profile.facts,
-        userEdits: [],
+      const targetLabel =
+        workspace.jobDescription.targetRole.trim() ||
+        result.resume.generation_metadata.target_role ||
+        'Tailored Resume';
+      void onRecordAiUsage('tailor', targetLabel).catch((usageErr) => {
+        console.error('Failed to record tailoring usage:', usageErr);
       });
+
+      let savedVersionId: string | null = null;
+      let snapshotFacts = profile.facts;
+
+      if (entitlements.canSaveMoreVersions) {
+        const saved = onSaveVersion({
+          jobDescription: workspace.jobDescription,
+          resume: result.resume,
+          sourceFactIds: result.sourceFactIds,
+          auditReport: result.auditReport,
+          matchScoreResult: result.matchScoreResult,
+          profileFacts: profile.facts,
+          userEdits: [],
+        });
+        savedVersionId = saved.versionId;
+        snapshotFacts = saved.profileSnapshot;
+      } else {
+        onNotify('Saved version limit reached', {
+          description: `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version or upgrade to save this snapshot.`,
+          tone: 'warning',
+        });
+      }
 
       onWorkspaceChange((prev) => ({
         ...prev,
@@ -328,10 +357,10 @@ export const TailoringStudio: React.FC<{
         auditReport: result.auditReport,
         matchScoreResult: result.matchScoreResult,
         sourceFactIds: result.sourceFactIds,
-        factsSnapshot: saved.profileSnapshot,
-        loadedVersionId: saved.versionId,
+        factsSnapshot: snapshotFacts,
+        loadedVersionId: savedVersionId,
         userEdits: [],
-        hasUnsavedEdits: false,
+        hasUnsavedEdits: savedVersionId === null,
       }));
 
       setUndoHistory(createUndoHistory<StudioUndoSnapshot>());
@@ -367,6 +396,13 @@ export const TailoringStudio: React.FC<{
 
   const handleReaudit = async () => {
     if (!workspace.resume || isReauditing || isGenerating) return;
+    if (!entitlements.canRunAiOperations) {
+      onNotify('Monthly AI quota reached', {
+        description: entitlements.aiBlockReason ?? 'Upgrade your plan to continue auditing.',
+        tone: 'warning',
+      });
+      return;
+    }
 
     // Build a MasterProfile-compatible wrapper using the active facts snapshot so historical snapshots audit faithfully
     const auditProfile: MasterProfile | null = profile
@@ -389,6 +425,12 @@ export const TailoringStudio: React.FC<{
         auditProfile,
         workspace.auditReport
       );
+      void onRecordAiUsage(
+        'audit',
+        workspace.jobDescription.targetRole.trim() || 'Re-Audit'
+      ).catch((usageErr) => {
+        console.error('Failed to record audit usage:', usageErr);
+      });
       onWorkspaceChange((prev) => ({
         ...prev,
         auditReport: nextAudit,
@@ -725,6 +767,14 @@ export const TailoringStudio: React.FC<{
 
   const requestExport = (action: ExportActionType) => {
     if (!workspace.resume) return;
+    if (action === 'word' && !entitlements.canExportDocx) {
+      onNotify('Word (.docx) export requires Pro or Enterprise', {
+        description: `Your ${entitlements.activePlan.name} plan includes 1-page PDF and plain-text export. Visit Plans to unlock editable .docx export.`,
+        tone: 'warning',
+      });
+      onGoToPlans();
+      return;
+    }
     const safety = evaluateExportSafety(
       workspace.resume,
       workspace.auditReport,
@@ -778,10 +828,18 @@ export const TailoringStudio: React.FC<{
             variant="secondary"
             disabled={!workspace.resume || isGenerating || isReauditing}
             onClick={() => requestExport('word')}
-            title="Download a clean ATS-safe Microsoft Word (.docx) document"
+            title={
+              entitlements.canExportDocx
+                ? 'Download a clean ATS-safe Microsoft Word (.docx) document'
+                : 'Pro feature — click to view Plans & unlock editable .docx export'
+            }
           >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            Export Word (.docx)
+            {entitlements.canExportDocx ? (
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : (
+              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            <span>Export Word (.docx){!entitlements.canExportDocx ? ' · Pro' : ''}</span>
           </Button>
           <Button
             size="sm"
@@ -840,6 +898,18 @@ export const TailoringStudio: React.FC<{
                 </span>
                 <Button size="sm" variant="secondary" onClick={onGoToProfile}>
                   Open Vault
+                </Button>
+              </div>
+            )}
+
+            {!entitlements.canRunAiOperations && (
+              <div
+                role="alert"
+                className="p-3 rounded-lg border border-[#FECACA] bg-[#FEF2F2] dark:bg-red-950/50 dark:border-red-900/70 text-xs text-[#DC2626] dark:text-red-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <span>{entitlements.aiBlockReason}</span>
+                <Button size="sm" variant="secondary" onClick={onGoToPlans}>
+                  Plans & Quota
                 </Button>
               </div>
             )}

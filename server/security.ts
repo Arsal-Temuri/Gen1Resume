@@ -94,10 +94,19 @@ export function extractClientIp(req: Request): string {
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
-export function createApiRateLimitMiddleware(options: { windowMs: number; maxRequests: number }) {
+export function createApiRateLimitMiddleware(options: {
+  windowMs: number;
+  maxRequests: number;
+  keyResolver?: (req: Request) => string;
+}) {
   const limiter = new SlidingWindowRateLimiter(options);
   return (req: Request, res: Response, next: NextFunction): void => {
-    const key = extractClientIp(req);
+    const authUid = (req as Request & { authContext?: { uid?: string } }).authContext?.uid;
+    const key = options.keyResolver
+      ? options.keyResolver(req)
+      : authUid
+        ? `uid:${authUid}`
+        : `ip:${extractClientIp(req)}`;
     const result = limiter.check(key);
     res.setHeader('X-RateLimit-Limit', String(options.maxRequests));
     res.setHeader('X-RateLimit-Remaining', String(result.remaining));

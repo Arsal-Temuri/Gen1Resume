@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Database, FileText, Loader2, ShieldAlert, Upload, X } from 'lucide-react';
 import type { ExtractedResumeData } from '../../types/gemini';
 import type { FactSource } from '../../types/profile';
+import type { EffectiveEntitlements, UsageActionType } from '../../types/rbac';
 import {
   extractProfileFromPdf,
   extractProfileFromText,
@@ -15,6 +16,9 @@ export type ProfileImportMode = 'merge' | 'replace';
 
 export const ProfileIntakePanel: React.FC<{
   hasExistingProfile: boolean;
+  entitlements: EffectiveEntitlements;
+  onRecordAiUsage: (action: UsageActionType, targetLabel: string) => Promise<void>;
+  onGoToPlans: () => void;
   onExtracted: (
     data: ExtractedResumeData,
     source: FactSource,
@@ -22,7 +26,15 @@ export const ProfileIntakePanel: React.FC<{
   ) => void;
   onLoadSample: () => void;
   onNotify: (title: string, opts?: { description?: string; tone?: 'neutral' | 'success' | 'warning' | 'error' }) => void;
-}> = ({ hasExistingProfile, onExtracted, onLoadSample, onNotify }) => {
+}> = ({
+  hasExistingProfile,
+  entitlements,
+  onRecordAiUsage,
+  onGoToPlans,
+  onExtracted,
+  onLoadSample,
+  onNotify,
+}) => {
   const [mode, setMode] = useState<IntakeMode>('pdf');
   const [importMode, setImportMode] = useState<ProfileImportMode>('merge');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -63,6 +75,10 @@ export const ProfileIntakePanel: React.FC<{
 
   const handleExtractPdf = async () => {
     if (!selectedFile || isExtracting) return;
+    if (!entitlements.canRunAiOperations) {
+      setError(entitlements.aiBlockReason || 'AI quota reached for this billing period.');
+      return;
+    }
     setError(null);
     setIsExtracting(true);
     const controller = new AbortController();
@@ -71,6 +87,9 @@ export const ProfileIntakePanel: React.FC<{
     try {
       const extracted = await extractProfileFromPdf(selectedFile, controller.signal);
       onExtracted(extracted, 'pdf_upload', effectiveImportMode);
+      void onRecordAiUsage('extract', `PDF: ${selectedFile.name}`).catch((err) => {
+        console.error('Failed to record extraction usage:', err);
+      });
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err) {
@@ -87,6 +106,10 @@ export const ProfileIntakePanel: React.FC<{
 
   const handleExtractText = async () => {
     if (isExtracting) return;
+    if (!entitlements.canRunAiOperations) {
+      setError(entitlements.aiBlockReason || 'AI quota reached for this billing period.');
+      return;
+    }
     if (pastedText.trim().length < 20) {
       setError('Please paste at least 20 characters of resume text.');
       return;
@@ -99,6 +122,9 @@ export const ProfileIntakePanel: React.FC<{
     try {
       const extracted = await extractProfileFromText(pastedText, controller.signal);
       onExtracted(extracted, 'user_supplied_resume', effectiveImportMode);
+      void onRecordAiUsage('extract', 'Pasted Resume Text').catch((err) => {
+        console.error('Failed to record extraction usage:', err);
+      });
       setPastedText('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not extract resume text.';
@@ -189,9 +215,21 @@ export const ProfileIntakePanel: React.FC<{
       <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg bg-[#FAFAFA] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs text-[#52525B] dark:text-[#A1A1AA]">
         <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#71717A]" aria-hidden="true" />
         <p>
-          Resume documents and pasted text are processed by an external Gemini AI service via our secure backend for structured extraction. Personal profile data is stored locally in your browser.
+          Resume documents and pasted text are processed via our Firebase-authenticated Gemini backend (1 AI credit per extraction) and synced privately to your Firestore Master Profile Vault.
         </p>
       </div>
+
+      {!entitlements.canRunAiOperations && mode !== 'sample' && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] dark:bg-red-950/50 dark:border-red-900/70 text-xs text-[#DC2626] dark:text-red-300"
+        >
+          <span>{entitlements.aiBlockReason}</span>
+          <Button size="sm" variant="secondary" onClick={onGoToPlans}>
+            View Plans & Quota
+          </Button>
+        </div>
+      )}
 
       {mode === 'pdf' && (
         <div className="space-y-3">

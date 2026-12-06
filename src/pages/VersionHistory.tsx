@@ -6,6 +6,7 @@ import {
   Eye,
   GitCompareArrows,
   History,
+  Lock,
   RotateCcw,
   Save,
   Trash2,
@@ -18,6 +19,7 @@ import {
   type VersionSnapshot,
 } from '../types/history';
 import type { MasterProfile } from '../types/profile';
+import type { EffectiveEntitlements } from '../types/rbac';
 import { exportApplicationBackup } from '../services/exportService';
 import {
   buildBackupPayload,
@@ -70,6 +72,8 @@ export const VersionHistoryPage: React.FC<{
   }) => void;
   onResetAllData: () => void;
   onGoToStudio: () => void;
+  onGoToPlans: () => void;
+  entitlements: EffectiveEntitlements;
   onNotify: (
     title: string,
     opts?: { description?: string; tone?: 'neutral' | 'success' | 'warning' | 'error' }
@@ -85,6 +89,8 @@ export const VersionHistoryPage: React.FC<{
   onRestoreBackup,
   onResetAllData,
   onGoToStudio,
+  onGoToPlans,
+  entitlements,
   onNotify,
 }) => {
   const [inspectVersionId, setInspectVersionId] = useState<string | null>(null);
@@ -152,6 +158,14 @@ export const VersionHistoryPage: React.FC<{
   };
 
   const openDiffForVersion = (targetVersion: VersionSnapshot) => {
+    if (!entitlements.canCompareVersions) {
+      onNotify('Version comparison requires Pro or Enterprise', {
+        description: `Upgrade from ${entitlements.activePlan.name} to compare resume snapshots side by side.`,
+        tone: 'warning',
+      });
+      onGoToPlans();
+      return;
+    }
     const other = versions.find((v) => v.versionId !== targetVersion.versionId) ?? null;
     setDiffModalState({
       open: true,
@@ -204,7 +218,7 @@ export const VersionHistoryPage: React.FC<{
             Version History
           </h1>
           <p className="text-sm text-[#52525B] dark:text-[#A1A1AA]">
-            Immutable tailoring snapshots stored locally with application tracking, evidence lineage, and side-by-side comparison.
+            Immutable tailoring snapshots synced privately in Firestore with application tracking, evidence lineage, and version comparison.
           </p>
         </div>
 
@@ -212,17 +226,29 @@ export const VersionHistoryPage: React.FC<{
           {versions.length >= 2 && (
             <Button
               size="sm"
-              variant="primary"
-              onClick={() =>
+              variant={entitlements.canCompareVersions ? 'primary' : 'secondary'}
+              onClick={() => {
+                if (!entitlements.canCompareVersions) {
+                  onNotify('Version comparison requires Pro or Enterprise', {
+                    description: 'Visit Plans to unlock side-by-side version comparison.',
+                    tone: 'warning',
+                  });
+                  onGoToPlans();
+                  return;
+                }
                 setDiffModalState({
                   open: true,
                   leftId: versions[1]?.versionId ?? null,
                   rightId: versions[0]?.versionId ?? null,
-                })
-              }
+                });
+              }}
             >
-              <GitCompareArrows className="w-3.5 h-3.5" aria-hidden="true" />
-              Compare Versions
+              {entitlements.canCompareVersions ? (
+                <GitCompareArrows className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>Compare Versions{!entitlements.canCompareVersions ? ' · Pro' : ''}</span>
             </Button>
           )}
           <Button size="sm" variant="secondary" onClick={handleExportBackup}>

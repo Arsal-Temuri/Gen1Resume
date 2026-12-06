@@ -13,6 +13,7 @@ import {
   createApiRateLimitMiddleware,
   isValidPdfBase64MagicBytes,
 } from './server/security.ts';
+import { createFirebaseAuthMiddleware } from './server/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,6 +29,17 @@ async function startServer(): Promise<void> {
   app.use(applySecurityHeaders);
   app.use(express.json({ limit: '16mb' }));
 
+  const requireVerifiedAuthWithQuota = createFirebaseAuthMiddleware({
+    enforceQuota: true,
+    allowLastCreditBuffer: false,
+  });
+
+  // Pass 2 audit immediately follows Pass 1 tailoring; allow +1 buffer so the final monthly credit can still be audited.
+  const requireVerifiedAuthForAudit = createFirebaseAuthMiddleware({
+    enforceQuota: true,
+    allowLastCreditBuffer: true,
+  });
+
   const geminiRateLimiter = createApiRateLimitMiddleware({
     windowMs: 5 * 60 * 1000, // 5-minute sliding window
     maxRequests: 30,
@@ -37,9 +49,11 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
-  app.use('/api/gemini', geminiRateLimiter);
-
-  app.post('/api/gemini/extract', async (req: Request, res: Response) => {
+  app.post(
+    '/api/gemini/extract',
+    requireVerifiedAuthWithQuota,
+    geminiRateLimiter,
+    async (req: Request, res: Response) => {
     const controller = attachResponseAbortController(res);
     try {
       const body = req.body as Record<string, unknown> | undefined;
@@ -106,7 +120,11 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/gemini/tailor', async (req: Request, res: Response) => {
+  app.post(
+    '/api/gemini/tailor',
+    requireVerifiedAuthWithQuota,
+    geminiRateLimiter,
+    async (req: Request, res: Response) => {
     const controller = attachResponseAbortController(res);
     try {
       const body = req.body as Record<string, unknown> | undefined;
@@ -175,7 +193,11 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/gemini/audit', async (req: Request, res: Response) => {
+  app.post(
+    '/api/gemini/audit',
+    requireVerifiedAuthForAudit,
+    geminiRateLimiter,
+    async (req: Request, res: Response) => {
     const controller = attachResponseAbortController(res);
     try {
       const body = req.body as Record<string, unknown> | undefined;

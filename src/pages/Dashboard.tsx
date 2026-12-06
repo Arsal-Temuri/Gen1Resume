@@ -1,11 +1,25 @@
-import React from 'react';
-import { ArrowRight, Database, FileCheck2, FolderArchive, ShieldCheck } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import heroDarkDesk from '../assets/images/hero_editorial_desk_1796293960154.jpg';
 import type { ProfileStats } from '../hooks/useMasterProfile';
 import type { VersionSnapshot } from '../types/history';
 import type { MasterProfile } from '../types/profile';
+import type { EffectiveEntitlements } from '../types/rbac';
 import type { AppPage } from '../components/navigation/TopNav';
 import { formatShortDate } from '../utils/textUtils';
-import { Button, Card, EmptyState, ProgressBar, StatusPill } from '../components/shared/ui';
+import { Button } from '../components/shared/ui';
+
+const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+
+const RING_RADIUS = 42;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export const Dashboard: React.FC<{
   profile: MasterProfile | null;
@@ -13,6 +27,8 @@ export const Dashboard: React.FC<{
   versions: VersionSnapshot[];
   averageVerificationScore: number | null;
   latestActivityDate: string | null;
+  userName?: string;
+  entitlements?: EffectiveEntitlements;
   onNavigate: (page: AppPage) => void;
   onLoadSampleProfile: () => void;
   onOpenVersion: (version: VersionSnapshot) => void;
@@ -22,245 +38,367 @@ export const Dashboard: React.FC<{
   versions,
   averageVerificationScore,
   latestActivityDate,
+  userName,
+  entitlements,
   onNavigate,
   onLoadSampleProfile,
   onOpenVersion,
 }) => {
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
   const recentVersions = versions.slice(0, 6);
+
+  const firstName = userName?.trim().split(/\s+/)[0] || '';
+  const ringPercent =
+    averageVerificationScore !== null && profileStats.isReadyForTailoring
+      ? averageVerificationScore
+      : profileStats.completionPercent;
+  const ringLabel =
+    averageVerificationScore !== null && profileStats.isReadyForTailoring
+      ? 'Accuracy'
+      : 'Profile ready';
+  const strokeDashoffset = RING_CIRCUMFERENCE * (1 - Math.min(100, Math.max(0, ringPercent)) / 100);
 
   return (
     <div className="space-y-8">
-      {/* Header Hero */}
-      <section className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-6 border-b border-[#E4E4E7] dark:border-[#27272A]">
-        <div className="space-y-2 max-w-2xl">
-          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[#09090B] dark:text-[#FAFAFA] [text-wrap:balance]">
-            Your experience. Precisely positioned.
-          </h1>
-          <p className="text-base text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-            Build targeted resumes from verified career facts. Every claim has a source.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {!profile && (
-            <Button variant="secondary" onClick={() => onNavigate('profile')}>
-              Set Up Master Profile
-            </Button>
-          )}
-          <Button
-            variant="primary"
-            onClick={() => onNavigate(profileStats.isReadyForTailoring ? 'studio' : 'profile')}
-          >
-            <span>Create Tailored Resume</span>
-            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </Button>
-        </div>
-      </section>
-
-      {/* Four Compact Overview Cards */}
-      <section aria-label="Workspace overview" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card padding="md" className="space-y-2.5">
-          <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Master Profile</p>
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="text-2xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
-              {profileStats.approvedFacts}{' '}
-              <span className="text-xs font-sans font-normal text-[#71717A] dark:text-[#A1A1AA]">
-                approved
-              </span>
-            </p>
-            <span className="text-xs font-mono tabular-nums text-[#52525B] dark:text-[#A1A1AA]">
-              {profileStats.completionPercent}%
-            </span>
-          </div>
-          <ProgressBar
-            percent={profileStats.completionPercent}
-            label="Master Profile completion"
+      {/* Sculptural Full-Width Editorial Hero */}
+      <motion.section
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: EASE_OUT_EXPO }}
+        className="relative rounded-2xl overflow-hidden border border-[#E4E4E7] dark:border-[#222226] bg-[#09090B] text-white"
+      >
+        {!heroImgFailed ? (
+          <img
+            src={heroDarkDesk}
+            alt="Minimalist obsidian architectural desk with fine archival paper"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImgFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-70"
           />
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] font-mono tabular-nums">
-            {profile
-              ? `${profileStats.pendingFacts} pending · ${profileStats.totalFacts} total facts`
-              : 'No profile created yet'}
-          </p>
-        </Card>
+        ) : (
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-br from-zinc-900 via-[#121215] to-black"
+          />
+        )}
 
-        <Card padding="md" className="space-y-2">
-          <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Resumes Created</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
-            {versions.length}
-          </p>
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-            {versions.length === 0
-              ? 'No saved tailoring snapshots yet'
-              : 'Immutable snapshots in Version History'}
-          </p>
-        </Card>
+        {/* Measured Contrast Scrim for WCAG AA */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#09090B]/95 via-[#09090B]/78 to-[#09090B]/40"
+        />
 
-        <Card padding="md" className="space-y-2">
-          <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
-            Average Verification
-          </p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
-            {averageVerificationScore !== null ? `${averageVerificationScore}%` : '—'}
-          </p>
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-            {averageVerificationScore !== null
-              ? 'Across all saved audited versions'
-              : 'Available after your first audited resume'}
-          </p>
-        </Card>
-
-        <Card padding="md" className="space-y-2">
-          <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Latest Activity</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
-            {latestActivityDate ? formatShortDate(latestActivityDate) : '—'}
-          </p>
-          <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] truncate">
-            {versions[0]
-              ? `${versions[0].targetRole} · ${versions[0].companyName}`
-              : 'No tailoring runs recorded'}
-          </p>
-        </Card>
-      </section>
-
-      {/* First-Time Onboarding State */}
-      {!profile ? (
-        <section aria-label="Getting started">
-          <Card padding="lg" surface="secondary" className="space-y-6">
-            <div className="space-y-1.5 max-w-2xl">
-              <h2 className="text-lg font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                Get started with a verified career vault
-              </h2>
-              <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-                Gen1Resume never invents skills, metrics, or responsibilities. First, establish your approved Master Profile so every tailored resume bullet can be traced back to verified evidence.
+        <div className="relative z-10 px-6 py-8 sm:px-10 sm:py-11 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+          <div className="space-y-5 max-w-xl">
+            <div className="space-y-2.5">
+              <p className="text-xs text-zinc-400">
+                {entitlements
+                  ? `${entitlements.activePlan.name} plan · ${entitlements.remainingQuota} tailored resumes left`
+                  : 'Your resume workspace'}
+              </p>
+              <h1 className="font-display text-[clamp(2rem,3.6vw,3.1rem)] font-semibold tracking-[-0.03em] leading-[1.06] [text-wrap:balance] text-white">
+                {firstName ? `Welcome back, ${firstName}.` : 'Your experience, ready to shine.'}
+              </h1>
+              <p className="text-sm sm:text-base text-zinc-300 leading-relaxed">
+                Keep your career story in one place and tailor a clean resume for every job.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E4E4E7] dark:divide-[#27272A] border-t border-[#E4E4E7] dark:border-[#27272A] pt-5">
-              <div className="py-3 md:py-0 md:pr-6 space-y-1.5">
-                <p className="text-xs font-mono text-[#71717A]">01. Extract &amp; Index</p>
-                <h3 className="text-sm font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                  Import your career history
-                </h3>
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-                  Upload a PDF resume, paste existing text, or load the fictional CS Graduate sample profile.
-                </p>
-              </div>
-              <div className="py-3 md:py-0 md:px-6 space-y-1.5">
-                <p className="text-xs font-mono text-[#71717A]">02. Human Approval</p>
-                <h3 className="text-sm font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                  Approve verified facts
-                </h3>
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-                  Review each deterministic fact ID. Only explicitly approved facts can enter the AI tailoring pipeline.
-                </p>
-              </div>
-              <div className="py-3 md:py-0 md:pl-6 space-y-1.5">
-                <p className="text-xs font-mono text-[#71717A]">03. Two-Pass Verification</p>
-                <h3 className="text-sm font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                  Tailor, audit, and export
-                </h3>
-                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
-                  Generate a targeted resume, verify every claim with an independent AI auditor, and export clean ATS files.
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.985 }}
+                transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                onClick={() => onNavigate(profileStats.isReadyForTailoring ? 'studio' : 'profile')}
+                className="group inline-flex items-center justify-center gap-2.5 h-11 px-5 rounded-xl text-sm font-medium bg-white text-[#09090B] hover:bg-zinc-200 transition-colors duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#09090B]"
+              >
+                <span>
+                  {profileStats.isReadyForTailoring ? 'Create Resume' : 'Build My Profile'}
+                </span>
+                <ArrowRight
+                  className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                  aria-hidden="true"
+                />
+              </motion.button>
+
+              {!profile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLoadSampleProfile();
+                    onNavigate('profile');
+                  }}
+                  className="inline-flex items-center gap-1.5 h-11 px-4 rounded-xl text-sm font-medium text-zinc-200 hover:text-white border border-white/15 hover:border-white/30 bg-white/5 hover:bg-white/10 transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                >
+                  <span>Try Sample Profile</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('profile')}
+                  className="inline-flex items-center gap-1.5 h-11 px-4 rounded-xl text-sm font-medium text-zinc-200 hover:text-white border border-white/15 hover:border-white/30 bg-white/5 hover:bg-white/10 transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                >
+                  <span>My Profile</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Animated Real-Metric Radial Ring */}
+          <div className="flex items-center gap-5 self-start lg:self-center shrink-0 rounded-xl bg-black/45 backdrop-blur-md border border-white/12 px-5 py-4">
+            <div className="relative w-24 h-24 flex items-center justify-center shrink-0">
+              <svg className="w-24 h-24 -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.12)"
+                  strokeWidth="5"
+                />
+                <motion.circle
+                  cx="50"
+                  cy="50"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke="#34D399"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  strokeDasharray={RING_CIRCUMFERENCE}
+                  initial={{ strokeDashoffset: RING_CIRCUMFERENCE }}
+                  animate={{ strokeDashoffset }}
+                  transition={{ duration: 0.9, delay: 0.15, ease: EASE_OUT_EXPO }}
+                />
+              </svg>
+              <span className="absolute font-mono text-lg font-semibold tabular-nums text-white">
+                {ringPercent}%
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="secondary" onClick={() => onNavigate('profile')}>
-                <FolderArchive className="w-4 h-4" aria-hidden="true" />
-                Open Master Profile Vault
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  onLoadSampleProfile();
-                  onNavigate('profile');
-                }}
-              >
-                <Database className="w-4 h-4" aria-hidden="true" />
-                Load Sample CS Graduate Profile
-              </Button>
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-white">{ringLabel}</p>
+              <p className="text-xs text-zinc-400 font-mono tabular-nums">
+                {profileStats.approvedFacts} ready · {profileStats.pendingFacts} to review
+              </p>
             </div>
-          </Card>
-        </section>
+          </div>
+        </div>
+      </motion.section>
+
+      {/* Architectural Hairline 4-Metric Strip */}
+      <motion.section
+        aria-label="Workspace overview"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, delay: 0.12, ease: EASE_OUT_EXPO }}
+        className="rounded-xl border border-[#E4E4E7] dark:border-[#222226] bg-white dark:bg-[#111113] grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E4E4E7] dark:divide-[#222226] overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => onNavigate('profile')}
+          className="group p-5 text-left hover:bg-[#FAFAFA] dark:hover:bg-[#17171B] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#71717A] dark:text-[#A1A1AA]">
+            <span>Saved highlights</span>
+            <ArrowUpRight
+              className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
+              aria-hidden="true"
+            />
+          </div>
+          <p className="mt-2 font-display text-3xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
+            {profileStats.approvedFacts}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('history')}
+          className="group p-5 text-left hover:bg-[#FAFAFA] dark:hover:bg-[#17171B] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#71717A] dark:text-[#A1A1AA]">
+            <span>Saved resumes</span>
+            <ArrowUpRight
+              className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
+              aria-hidden="true"
+            />
+          </div>
+          <p className="mt-2 font-display text-3xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
+            {versions.length}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('studio')}
+          className="group p-5 text-left hover:bg-[#FAFAFA] dark:hover:bg-[#17171B] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#71717A] dark:text-[#A1A1AA]">
+            <span>Avg. accuracy</span>
+            <ArrowUpRight
+              className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
+              aria-hidden="true"
+            />
+          </div>
+          <p className="mt-2 font-display text-3xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
+            {averageVerificationScore !== null ? `${averageVerificationScore}%` : '—'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('plans')}
+          className="group p-5 text-left hover:bg-[#FAFAFA] dark:hover:bg-[#17171B] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-[#71717A] dark:text-[#A1A1AA]">
+            <span>{entitlements ? 'Monthly usage' : 'Latest resume'}</span>
+            <ArrowUpRight
+              className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity"
+              aria-hidden="true"
+            />
+          </div>
+          <p className="mt-2 font-display text-3xl font-semibold font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
+            {entitlements
+              ? `${entitlements.effectiveUsage}/${entitlements.effectiveLimit}`
+              : latestActivityDate
+                ? formatShortDate(latestActivityDate)
+                : '—'}
+          </p>
+        </button>
+      </motion.section>
+
+      {/* Ultra-Clean Action Prompt when Vault Needs Setup or Approval */}
+      {!profile ? (
+        <motion.section
+          aria-label="Quick start"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.2, ease: EASE_OUT_EXPO }}
+          className="grid grid-cols-1 md:grid-cols-3 gap-4"
+        >
+          {[
+            {
+              num: '01',
+              title: 'Upload your current resume',
+              cta: 'Go to My Profile',
+              onClick: () => onNavigate('profile'),
+            },
+            {
+              num: '02',
+              title: 'Try with a sample profile',
+              cta: 'Load Example',
+              onClick: () => {
+                onLoadSampleProfile();
+                onNavigate('profile');
+              },
+            },
+            {
+              num: '03',
+              title: 'Create a tailored resume',
+              cta: 'Start Tailoring',
+              onClick: () => onNavigate('studio'),
+            },
+          ].map((item) => (
+            <motion.button
+              key={item.num}
+              type="button"
+              whileHover={{ y: -2 }}
+              transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+              onClick={item.onClick}
+              className="group rounded-xl border border-[#E4E4E7] dark:border-[#222226] bg-white dark:bg-[#111113] p-5 text-left flex flex-col justify-between gap-6 hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-mono tabular-nums text-[#71717A] dark:text-[#A1A1AA]">
+                  {item.num}
+                </span>
+                <ArrowUpRight
+                  className="w-4 h-4 text-[#71717A] group-hover:text-[#09090B] dark:group-hover:text-white transition-colors"
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-display text-base font-semibold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">
+                  {item.title}
+                </h2>
+                <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">{item.cta}</p>
+              </div>
+            </motion.button>
+          ))}
+        </motion.section>
       ) : (
         profileStats.pendingFacts > 0 &&
         profileStats.approvedFacts === 0 && (
-          <Card
-            padding="md"
-            surface="secondary"
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-          >
-            <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-                Review and approve your extracted profile facts
-              </h2>
-              <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-                You have <span className="font-mono tabular-nums font-medium">{profileStats.pendingFacts}</span>{' '}
-                facts waiting for review. Approve at least one fact before generating a tailored resume.
-              </p>
-            </div>
-            <Button variant="primary" onClick={() => onNavigate('profile')}>
-              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-              Review Pending Facts
+          <div className="rounded-xl border border-[#E4E4E7] dark:border-[#222226] bg-[#FAFAFA] dark:bg-[#111113] px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-sm text-[#09090B] dark:text-[#FAFAFA]">
+              <span className="font-mono tabular-nums font-semibold">
+                {profileStats.pendingFacts}
+              </span>{' '}
+              highlights are ready for your quick review.
+            </p>
+            <Button variant="primary" size="sm" onClick={() => onNavigate('profile')}>
+              Review Profile
             </Button>
-          </Card>
+          </div>
         )
       )}
 
-      {/* Recent Tailoring Activity */}
-      <section aria-label="Recent tailoring activity" className="space-y-3">
+      {/* Recent Resumes */}
+      <motion.section
+        aria-label="Recent resumes"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, delay: 0.24, ease: EASE_OUT_EXPO }}
+        className="space-y-3"
+      >
         <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-[#09090B] dark:text-[#FAFAFA]">
-              Recent Tailoring Activity
-            </h2>
-            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-              Reopen any saved snapshot to inspect lineage, refine wording, or export.
-            </p>
-          </div>
+          <h2 className="font-display text-lg font-semibold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">
+            Recent Resumes
+          </h2>
           {versions.length > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => onNavigate('history')}>
-              View All ({versions.length})
-            </Button>
+            <button
+              type="button"
+              onClick={() => onNavigate('history')}
+              className="text-xs font-medium text-[#52525B] hover:text-[#09090B] dark:text-[#A1A1AA] dark:hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+            >
+              View all ({versions.length})
+            </button>
           )}
         </div>
 
         {recentVersions.length === 0 ? (
-          <EmptyState
-            icon={<FileCheck2 className="w-6 h-6" />}
-            title="No tailored resumes yet"
-            description="Once you run the two-pass tailoring engine against a job description, each audited snapshot will appear here with its match and verification scores."
-            action={
-              <Button
-                variant="primary"
-                onClick={() => onNavigate(profileStats.isReadyForTailoring ? 'studio' : 'profile')}
-              >
-                {profileStats.isReadyForTailoring
-                  ? 'Open Tailoring Studio'
-                  : 'Approve Profile Facts First'}
-              </Button>
-            }
-          />
+          <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#222226] py-12 px-6 text-center space-y-4">
+            <p className="text-sm text-[#52525B] dark:text-[#A1A1AA]">
+              No tailored resumes yet.
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onNavigate(profileStats.isReadyForTailoring ? 'studio' : 'profile')}
+            >
+              {profileStats.isReadyForTailoring ? 'Create Your First Resume' : 'Build My Profile'}
+            </Button>
+          </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#121214]">
+          <div className="overflow-x-auto rounded-xl border border-[#E4E4E7] dark:border-[#222226] bg-white dark:bg-[#111113]">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#18181B] text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
-                  <th className="py-2.5 px-4">Target Role</th>
-                  <th className="py-2.5 px-4">Company</th>
-                  <th className="py-2.5 px-4">Created</th>
-                  <th className="py-2.5 px-4 text-right">Match</th>
-                  <th className="py-2.5 px-4 text-right">Verification</th>
-                  <th className="py-2.5 px-4">Audit</th>
-                  <th className="py-2.5 px-4 text-right">Action</th>
+                <tr className="border-b border-[#E4E4E7] dark:border-[#222226] text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                  <th className="py-3 px-4">Job Title</th>
+                  <th className="py-3 px-4">Company</th>
+                  <th className="py-3 px-4">Date</th>
+                  <th className="py-3 px-4 text-right">Job Fit</th>
+                  <th className="py-3 px-4 text-right">Accuracy</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Open</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#27272A] text-sm">
+              <tbody className="divide-y divide-[#E4E4E7] dark:divide-[#222226] text-sm">
                 {recentVersions.map((ver) => (
                   <tr
                     key={ver.versionId}
-                    className="hover:bg-[#FAFAFA] dark:hover:bg-[#18181B]/70 transition-colors"
+                    className="hover:bg-[#FAFAFA] dark:hover:bg-[#17171B] transition-colors"
                   >
                     <td className="py-3 px-4 font-medium text-[#09090B] dark:text-[#FAFAFA]">
                       {ver.targetRole}
@@ -277,16 +415,23 @@ export const Dashboard: React.FC<{
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-[#09090B] dark:text-[#FAFAFA]">
                       {ver.verificationScore}%
                     </td>
-                    <td className="py-3 px-4">
-                      <StatusPill
-                        status={
-                          ver.auditStatus === 'CLEAN'
-                            ? 'VERIFIED'
-                            : ver.auditStatus === 'HAS_PARAPHRASED'
-                              ? 'PARAPHRASED'
-                              : 'UNSUPPORTED'
-                        }
-                      />
+                    <td className="py-3 px-4 text-xs whitespace-nowrap">
+                      {ver.auditStatus === 'CLEAN' ? (
+                        <span className="inline-flex items-center gap-1.5 text-[#059669] dark:text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Verified</span>
+                        </span>
+                      ) : ver.auditStatus === 'HAS_PARAPHRASED' ? (
+                        <span className="inline-flex items-center gap-1.5 text-[#D97706] dark:text-amber-400 font-medium">
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reworded</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-[#DC2626] dark:text-red-400 font-medium">
+                          <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Needs review</span>
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <Button size="sm" variant="secondary" onClick={() => onOpenVersion(ver)}>
@@ -299,7 +444,7 @@ export const Dashboard: React.FC<{
             </table>
           </div>
         )}
-      </section>
+      </motion.section>
     </div>
   );
 };

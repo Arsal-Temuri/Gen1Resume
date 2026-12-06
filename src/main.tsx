@@ -4,11 +4,14 @@ import './styles/globals.css';
 import './styles/print.css';
 import App from './App';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
+import { AuthProvider } from './contexts/AuthContext';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     </ErrorBoundary>
   </StrictMode>
 );

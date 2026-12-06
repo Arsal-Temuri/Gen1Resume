@@ -1,14 +1,19 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Ban, CloudUpload, Loader2 } from 'lucide-react';
+import { AuthGate } from './components/auth/AuthGate';
 import { TopNav, type AppPage } from './components/navigation/TopNav';
 import { ToastContainer } from './components/shared/ToastContainer';
 import { Button } from './components/shared/ui';
+import { SiteFooter } from './components/shared/SiteFooter';
+import { useAuth } from './contexts/AuthContext';
 import { useMasterProfile } from './hooks/useMasterProfile';
 import { useTheme } from './hooks/useTheme';
 import { useToast } from './hooks/useToast';
 import { useVersionHistory } from './hooks/useVersionHistory';
+import { AdminConsolePage } from './pages/AdminConsolePage';
 import { Dashboard } from './pages/Dashboard';
 import { MasterProfilePage } from './pages/MasterProfile';
+import { PlansBillingPage } from './pages/PlansBillingPage';
 import { TailoringStudio, type ActiveWorkspaceState } from './pages/TailoringStudio';
 import { VersionHistoryPage } from './pages/VersionHistory';
 import { resetAllStoredData } from './services/storageService';
@@ -40,10 +45,34 @@ export function App() {
   const { theme, settings, toggleTheme, replaceSettings } = useTheme();
   const { toasts, pushToast, dismissToast } = useToast();
 
-  const masterProfile = useMasterProfile();
-  const versionHistory = useVersionHistory();
+  const {
+    firebaseUser,
+    account,
+    planConfigs,
+    usageEvents,
+    authLoading,
+    authError,
+    signingIn,
+    signInWithGoogle,
+    signOutUser,
+    recordAiUsage,
+    getEntitlements,
+    clearAuthError,
+  } = useAuth();
+
+  const isSuspended = account?.status === 'suspended';
+  const activeUid = account?.uid ?? null;
+
+  const masterProfile = useMasterProfile(activeUid, isSuspended);
+  const versionHistory = useVersionHistory(activeUid, isSuspended);
 
   const [workspace, setWorkspace] = useState<ActiveWorkspaceState>(EMPTY_WORKSPACE);
+
+  // Reset active studio workspace whenever signed-in user changes
+  useEffect(() => {
+    setWorkspace(EMPTY_WORKSPACE);
+    setActivePage('dashboard');
+  }, [activeUid]);
 
   useEffect(() => {
     if (!workspace.hasUnsavedEdits) return;
@@ -55,6 +84,15 @@ export function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [workspace.hasUnsavedEdits]);
 
+  const entitlements = getEntitlements(versionHistory.versions.length);
+
+  // Guard admin page navigation if role is revoked live
+  useEffect(() => {
+    if (activePage === 'admin' && !entitlements.canAccessAdminConsole) {
+      setActivePage('dashboard');
+    }
+  }, [activePage, entitlements.canAccessAdminConsole]);
+
   const storageWarnings = [
     masterProfile.storageWarning,
     versionHistory.storageWarning,
@@ -62,7 +100,6 @@ export function App() {
 
   const handleOpenVersion = useCallback(
     (version: VersionSnapshot) => {
-      // Restore exact immutable snapshot without regenerating or replacing historical facts
       setWorkspace({
         jobDescription: deepClone(version.jobDescription),
         resume: deepClone(version.resume),
@@ -92,6 +129,28 @@ export function App() {
     setWorkspace(EMPTY_WORKSPACE);
   }, [masterProfile, versionHistory]);
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-white text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA]">
+        <div className="flex items-center gap-2.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+          <span>Verifying session and permissions…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!firebaseUser || !account) {
+    return (
+      <AuthGate
+        signingIn={signingIn}
+        authError={authError}
+        onSignIn={() => void signInWithGoogle()}
+        onDismissError={clearAuthError}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA]">
       <TopNav
@@ -100,9 +159,64 @@ export function App() {
         profileStats={masterProfile.stats}
         theme={theme}
         onToggleTheme={toggleTheme}
+        account={account}
+        entitlements={entitlements}
+        onSignOut={() => void signOutUser()}
       />
 
-      {/* Corrupted localStorage Recovery Banner */}
+      {/* Account Suspended Banner */}
+      {isSuspended && (
+        <div
+          role="alert"
+          className="border-b border-[#FECACA] bg-[#FEF2F2] dark:bg-red-950/70 dark:border-red-900/70 no-print"
+        >
+          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2.5 text-xs text-[#DC2626] dark:text-red-300">
+            <Ban className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              <strong>Account Suspended:</strong> Cloud writes and AI operations are disabled by an
+              administrator. You can still view or export your existing data in read-only mode.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Optional 1-click Local Draft Cloud Migration Banner */}
+      {!isSuspended && masterProfile.localDraftCandidate && !masterProfile.profile && (
+        <div className="border-b border-[#E4E4E7] bg-[#FAFAFA] dark:bg-[#18181B] dark:border-[#27272A] no-print">
+          <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2 text-[#09090B] dark:text-[#FAFAFA]">
+              <CloudUpload className="w-4 h-4 shrink-0 mt-0.5 text-[#52525B]" aria-hidden="true" />
+              <div>
+                <p className="font-semibold">Previous local browser Master Profile found</p>
+                <p className="text-[#52525B] dark:text-[#A1A1AA]">
+                  Import your pre-existing local profile into your private cloud vault for{' '}
+                  {account.email}, or dismiss to start fresh.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button size="sm" variant="ghost" onClick={masterProfile.dismissLocalDraft}>
+                Dismiss
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  masterProfile.importLocalDraftToCloud();
+                  pushToast('Imported local Master Profile to cloud vault', {
+                    description: 'Your facts are now synced privately in Firestore.',
+                    tone: 'success',
+                  });
+                }}
+              >
+                Import to Cloud Vault
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cloud / Storage Sync Notice Banner */}
       {storageWarnings.length > 0 && (
         <div
           role="alert"
@@ -112,8 +226,8 @@ export function App() {
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
-                <p className="font-semibold">Storage recovery notice</p>
-                <p>{storageWarnings.join(' ')}</p>
+                <p className="font-semibold">Cloud sync notice</p>
+                <p className="break-words">{storageWarnings.join(' ')}</p>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -126,9 +240,6 @@ export function App() {
                 }}
               >
                 Dismiss
-              </Button>
-              <Button size="sm" variant="danger" onClick={handleResetAllData}>
-                Reset Corrupted Data
               </Button>
             </div>
           </div>
@@ -143,6 +254,8 @@ export function App() {
             versions={versionHistory.versions}
             averageVerificationScore={versionHistory.averageVerificationScore}
             latestActivityDate={versionHistory.latestActivityDate}
+            userName={account.displayName}
+            entitlements={entitlements}
             onNavigate={setActivePage}
             onLoadSampleProfile={() => {
               masterProfile.loadSampleProfile();
@@ -177,6 +290,9 @@ export function App() {
             onAddEducationEntry={masterProfile.addEducationEntry}
             onAddCredentialEntry={masterProfile.addCredentialEntry}
             onGoToStudio={() => setActivePage('studio')}
+            onGoToPlans={() => setActivePage('plans')}
+            entitlements={entitlements}
+            onRecordAiUsage={recordAiUsage}
             onNotify={pushToast}
           />
         )}
@@ -189,6 +305,9 @@ export function App() {
             onWorkspaceChange={setWorkspace}
             onSaveVersion={versionHistory.saveNewVersion}
             onGoToProfile={() => setActivePage('profile')}
+            onGoToPlans={() => setActivePage('plans')}
+            entitlements={entitlements}
+            onRecordAiUsage={recordAiUsage}
             onNotify={pushToast}
           />
         )}
@@ -209,17 +328,36 @@ export function App() {
             }}
             onResetAllData={handleResetAllData}
             onGoToStudio={() => setActivePage('studio')}
+            onGoToPlans={() => setActivePage('plans')}
+            entitlements={entitlements}
+            onNotify={pushToast}
+          />
+        )}
+
+        {activePage === 'plans' && (
+          <PlansBillingPage
+            account={account}
+            entitlements={entitlements}
+            planConfigs={planConfigs}
+            usageEvents={usageEvents}
+            savedVersionsCount={versionHistory.versions.length}
+            onNavigateToAdmin={
+              entitlements.canAccessAdminConsole ? () => setActivePage('admin') : undefined
+            }
+          />
+        )}
+
+        {activePage === 'admin' && (
+          <AdminConsolePage
+            actor={account}
+            entitlements={entitlements}
+            planConfigs={planConfigs}
             onNotify={pushToast}
           />
         )}
       </main>
 
-      <footer className="border-t border-[#E4E4E7] dark:border-[#27272A] py-4 no-print">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#71717A] dark:text-[#A1A1AA]">
-          <span>Gen1Resume — Every tailored claim has evidence. Every piece of evidence has a source.</span>
-          <span>Data stored locally in your browser · AI tailoring processed via Gemini</span>
-        </div>
-      </footer>
+      <SiteFooter variant="compact" />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

@@ -16,17 +16,31 @@ interface ApiErrorPayload {
   error?: string;
 }
 
+type AuthTokenProvider = () => Promise<string | null>;
+
+let authTokenProvider: AuthTokenProvider | null = null;
+
+export function setGeminiAuthTokenProvider(provider: AuthTokenProvider | null): void {
+  authTokenProvider = provider;
+}
+
 async function postJson<TRequest>(
   url: string,
   payload: TRequest,
   signal?: AbortSignal
 ): Promise<unknown> {
+  const token = authTokenProvider ? await authTokenProvider() : null;
+  if (!token) {
+    throw new Error('Please sign in with Google to run AI extraction, tailoring, or auditing.');
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(payload),
       signal,

@@ -1,0 +1,631 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Helpers
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPeriodKey(val) {
+      return val is string && val.size() == 7 && val.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 3 && val.size() <= 254 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidRole(val) {
+      return val is string && val.size() <= 16 && val in ['member', 'analyst', 'admin'];
+    }
+
+    function isValidPlan(val) {
+      return val is string && val.size() <= 16 && val in ['free', 'pro', 'enterprise'];
+    }
+
+    function isValidAccountStatus(val) {
+      return val is string && val.size() <= 16 && val in ['active', 'suspended'];
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedSignedIn()
+        && request.auth.token.email == 'arsal.temuri@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isAnalyst() {
+      return isVerifiedSignedIn()
+        && exists(/databases/$(database)/documents/analysts/$(request.auth.uid));
+    }
+
+    function isActiveUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+
+    function isValidRoleRegistryEntry(data, targetUid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == targetUid
+        && isValidEmail(data.email)
+        && isValidId(data.grantedBy)
+        && data.grantedBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'plan',
+          'status',
+          'monthlyUsageCount',
+          'monthlyQuotaOverride',
+          'usagePeriodKey',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'plan',
+          'status',
+          'monthlyUsageCount',
+          'monthlyQuotaOverride',
+          'usagePeriodKey',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && isValidEmail(data.email)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && isValidRole(data.role)
+        && isValidPlan(data.plan)
+        && isValidAccountStatus(data.status)
+        && data.monthlyUsageCount is int && data.monthlyUsageCount >= 0 && data.monthlyUsageCount <= 100000
+        && data.monthlyQuotaOverride is int && data.monthlyQuotaOverride >= 0 && data.monthlyQuotaOverride <= 100000
+        && isValidPeriodKey(data.usagePeriodKey)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVault(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'profileId',
+          'schemaVersion',
+          'isSampleData',
+          'header',
+          'education',
+          'experience',
+          'projects',
+          'skills',
+          'credentials',
+          'facts',
+          'idCounters',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'profileId',
+          'schemaVersion',
+          'isSampleData',
+          'header',
+          'education',
+          'experience',
+          'projects',
+          'skills',
+          'credentials',
+          'facts',
+          'idCounters',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.profileId)
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10
+        && data.isSampleData is bool
+        && data.header is map && data.header.keys().size() <= 20
+        && data.education is list && data.education.size() <= 30 && (data.education.size() == 0 || data.education[0] is map)
+        && data.experience is list && data.experience.size() <= 50 && (data.experience.size() == 0 || data.experience[0] is map)
+        && data.projects is list && data.projects.size() <= 50 && (data.projects.size() == 0 || data.projects[0] is map)
+        && data.skills is list && data.skills.size() <= 300 && (data.skills.size() == 0 || data.skills[0] is map)
+        && data.credentials is list && data.credentials.size() <= 50 && (data.credentials.size() == 0 || data.credentials[0] is map)
+        && data.facts is map
+        && data.idCounters is map && data.idCounters.keys().size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVersionSnapshot(data, userId, versionId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'versionId',
+          'targetRole',
+          'companyName',
+          'jobDescription',
+          'matchScore',
+          'verificationScore',
+          'resume',
+          'sourceFactIds',
+          'auditReport',
+          'matchScoreResult',
+          'profileSnapshot',
+          'userEdits',
+          'auditStatus',
+          'applicationStatus',
+          'applicationNotes',
+          'statusUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'versionId',
+          'targetRole',
+          'companyName',
+          'jobDescription',
+          'matchScore',
+          'verificationScore',
+          'resume',
+          'sourceFactIds',
+          'auditReport',
+          'matchScoreResult',
+          'profileSnapshot',
+          'userEdits',
+          'auditStatus',
+          'applicationStatus',
+          'applicationNotes',
+          'statusUpdatedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.versionId)
+        && data.versionId == versionId
+        && data.targetRole is string && data.targetRole.size() >= 1 && data.targetRole.size() <= 180
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 180
+        && data.jobDescription is map && data.jobDescription.keys().size() <= 10
+        && data.matchScore is number && data.matchScore >= 0 && data.matchScore <= 100
+        && data.verificationScore is number && data.verificationScore >= 0 && data.verificationScore <= 100
+        && data.resume is map
+        && data.sourceFactIds is list && data.sourceFactIds.size() <= 200 && (data.sourceFactIds.size() == 0 || data.sourceFactIds[0] is string)
+        && data.auditReport is map
+        && data.matchScoreResult is map
+        && data.profileSnapshot is map
+        && data.userEdits is list && data.userEdits.size() <= 200 && (data.userEdits.size() == 0 || data.userEdits[0] is map)
+        && data.auditStatus is string && data.auditStatus.size() <= 24 && data.auditStatus in ['CLEAN', 'HAS_PARAPHRASED', 'NEEDS_ATTENTION']
+        && data.applicationStatus is string && data.applicationStatus.size() <= 24 && data.applicationStatus in ['draft', 'applied', 'interviewing', 'offer', 'rejected', 'archived']
+        && data.applicationNotes is string && data.applicationNotes.size() <= 2000
+        && data.statusUpdatedAt is string && data.statusUpdatedAt.size() >= 1 && data.statusUpdatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsageEvent(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'action',
+          'planSnapshot',
+          'periodKey',
+          'targetLabel',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'action',
+          'planSnapshot',
+          'periodKey',
+          'targetLabel',
+          'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.action is string && data.action.size() <= 16 && data.action in ['extract', 'tailor', 'audit']
+        && isValidPlan(data.planSnapshot)
+        && isValidPeriodKey(data.periodKey)
+        && data.targetLabel is string && data.targetLabel.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPlanConfig(data, planId) {
+      return data.keys().hasAll([
+          'planId',
+          'name',
+          'tagline',
+          'monthlyPriceUsd',
+          'monthlyAiLimit',
+          'maxSavedVersions',
+          'allowDocxExport',
+          'allowVersionCompare',
+          'allowPriorityTailoring',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'planId',
+          'name',
+          'tagline',
+          'monthlyPriceUsd',
+          'monthlyAiLimit',
+          'maxSavedVersions',
+          'allowDocxExport',
+          'allowVersionCompare',
+          'allowPriorityTailoring',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && isValidPlan(data.planId)
+        && data.planId == planId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 200
+        && data.monthlyPriceUsd is number && data.monthlyPriceUsd >= 0 && data.monthlyPriceUsd <= 10000
+        && data.monthlyAiLimit is int && data.monthlyAiLimit >= 1 && data.monthlyAiLimit <= 100000
+        && data.maxSavedVersions is int && data.maxSavedVersions >= 1 && data.maxSavedVersions <= 10000
+        && data.allowDocxExport is bool
+        && data.allowVersionCompare is bool
+        && data.allowPriorityTailoring is bool
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidRbacAuditLog(data) {
+      return data.keys().hasAll([
+          'actorUid',
+          'actorEmail',
+          'actionType',
+          'targetId',
+          'summary',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid',
+          'actorEmail',
+          'actionType',
+          'targetId',
+          'summary',
+          'createdAt'
+        ])
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && isValidEmail(data.actorEmail)
+        && data.actorEmail == request.auth.token.email
+        && data.actionType is string && data.actionType.size() <= 32
+        && data.actionType in ['ROLE_CHANGE', 'PLAN_CHANGE', 'STATUS_CHANGE', 'QUOTA_OVERRIDE', 'PLAN_CONFIG_UPDATE']
+        && isValidId(data.targetId)
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Trusted Admin Registry
+    match /admins/{userId} {
+      allow get: if isVerifiedSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isValidRoleRegistryEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isAdmin()
+        && request.auth.uid != userId
+        && existing().email != 'arsal.temuri@gmail.com';
+    }
+
+    // Trusted Analyst Registry
+    match /analysts/{userId} {
+      allow get: if isVerifiedSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isValidRoleRegistryEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isAdmin();
+    }
+
+    // User Account & Entitlements Directory (PII-protected)
+    match /users/{userId} {
+      allow get: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && (isOwner(userId) || isAdmin() || isAnalyst());
+
+      allow list: if isVerifiedSignedIn()
+        && (existing().uid == request.auth.uid || isAdmin() || isAnalyst());
+
+      // Self-registration: strictly locked to default member/free/active unless bootstrapped admin
+      allow create: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().status == 'active'
+        && incoming().monthlyUsageCount == 0
+        && incoming().monthlyQuotaOverride == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'member' && incoming().plan == 'free')
+          || (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().plan == 'enterprise')
+        );
+
+      // Action-based update (Pillar 4 & Anti-Update-Gap)
+      allow update: if isVerifiedSignedIn()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner profile sync (display name & avatar only)
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          )
+          ||
+          // Action 2: Active owner monotonic usage increment (+1 same period or rollover to newer period)
+          (
+            isOwner(userId)
+            && existing().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['monthlyUsageCount', 'usagePeriodKey', 'updatedAt'])
+            && (
+              (incoming().usagePeriodKey == existing().usagePeriodKey
+                && incoming().monthlyUsageCount == existing().monthlyUsageCount + 1)
+              ||
+              (incoming().usagePeriodKey > existing().usagePeriodKey
+                && incoming().monthlyUsageCount == 1)
+            )
+          )
+          ||
+          // Action 3: Operations Analyst support update (plan or quota override on other non-admin accounts)
+          (
+            isAnalyst()
+            && request.auth.uid != userId
+            && existing().role != 'admin'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'monthlyQuotaOverride', 'updatedAt'])
+          )
+          ||
+          // Action 4: Admin RBAC & Billing management (protects bootstrapped admin & blocks self-suspension)
+          (
+            isAdmin()
+            && !(request.auth.uid == userId && incoming().status == 'suspended')
+            && !(existing().email == 'arsal.temuri@gmail.com' && (incoming().role != 'admin' || incoming().status != 'active'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role',
+              'plan',
+              'status',
+              'monthlyQuotaOverride',
+              'monthlyUsageCount',
+              'usagePeriodKey',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      // Owner-isolated Master Profile Vault (Pillar 1 Master Gate + Pillar 6 PII Isolation)
+      match /vault/{vaultId} {
+        allow get: if isOwner(userId) && vaultId == 'master';
+        allow list: if false;
+
+        allow create: if isOwner(userId)
+          && vaultId == 'master'
+          && isValidVault(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isActiveUser(userId);
+
+        allow update: if isOwner(userId)
+          && vaultId == 'master'
+          && isValidVault(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'profileId',
+            'schemaVersion',
+            'isSampleData',
+            'header',
+            'education',
+            'experience',
+            'projects',
+            'skills',
+            'credentials',
+            'facts',
+            'idCounters',
+            'updatedAt'
+          ])
+          && isActiveUser(userId);
+
+        allow delete: if isOwner(userId)
+          && vaultId == 'master'
+          && isActiveUser(userId);
+      }
+
+      // Owner-isolated Tailored Resume Versions (Pillar 1 Master Gate + Pillar 6 PII Isolation)
+      match /versions/{versionId} {
+        allow get: if isOwner(userId) && isValidId(versionId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(versionId)
+          && isValidVersionSnapshot(incoming(), userId, versionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isActiveUser(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(versionId)
+          && isValidVersionSnapshot(incoming(), userId, versionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().versionId == existing().versionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Application status & notes tracking update
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'applicationStatus',
+              'applicationNotes',
+              'statusUpdatedAt',
+              'updatedAt'
+            ])
+            ||
+            // Action 2: Snapshot content / audit edits update
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'targetRole',
+              'companyName',
+              'jobDescription',
+              'matchScore',
+              'verificationScore',
+              'resume',
+              'sourceFactIds',
+              'auditReport',
+              'matchScoreResult',
+              'userEdits',
+              'auditStatus',
+              'updatedAt'
+            ])
+          )
+          && isActiveUser(userId);
+
+        allow delete: if isOwner(userId)
+          && isValidId(versionId)
+          && isActiveUser(userId);
+      }
+
+      // Immutable Metered AI Usage Events (Pillar 1 Master Gate + Pillar 7 Strict Atomicity)
+      match /usageEvents/{eventId} {
+        allow get: if isVerifiedSignedIn() && isValidId(eventId) && (isOwner(userId) || isAdmin() || isAnalyst());
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(eventId)
+          && isValidUsageEvent(incoming(), userId)
+          && incoming().createdAt == request.time
+          && isActiveUser(userId)
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.usagePeriodKey == incoming().periodKey
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.plan == incoming().planSnapshot
+          && (
+            (getAfter(/databases/$(database)/documents/users/$(userId)).data.usagePeriodKey == get(/databases/$(database)/documents/users/$(userId)).data.usagePeriodKey
+              && getAfter(/databases/$(database)/documents/users/$(userId)).data.monthlyUsageCount == get(/databases/$(database)/documents/users/$(userId)).data.monthlyUsageCount + 1)
+            ||
+            (getAfter(/databases/$(database)/documents/users/$(userId)).data.usagePeriodKey > get(/databases/$(database)/documents/users/$(userId)).data.usagePeriodKey
+              && getAfter(/databases/$(database)/documents/users/$(userId)).data.monthlyUsageCount == 1)
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Commercial Subscription Plan Configurations (no PII)
+    match /planConfigs/{planId} {
+      allow get: if isVerifiedSignedIn() && isValidPlan(planId);
+      allow list: if false;
+
+      allow create: if isVerifiedSignedIn()
+        && isValidPlan(planId)
+        && isValidPlanConfig(incoming(), planId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedSignedIn()
+        && isValidPlan(planId)
+        && isValidPlanConfig(incoming(), planId)
+        && incoming().planId == existing().planId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'tagline',
+          'monthlyPriceUsd',
+          'monthlyAiLimit',
+          'maxSavedVersions',
+          'allowDocxExport',
+          'allowVersionCompare',
+          'allowPriorityTailoring',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && isAdmin();
+
+      allow delete: if false;
+    }
+
+    // Immutable RBAC & Billing Administrative Audit Trail
+    match /rbacAuditLogs/{logId} {
+      allow get: if isVerifiedSignedIn() && isValidId(logId) && (isAdmin() || isAnalyst());
+      allow list: if isVerifiedSignedIn() && (isAdmin() || isAnalyst());
+
+      allow create: if isVerifiedSignedIn()
+        && isValidId(logId)
+        && isValidRbacAuditLog(incoming())
+        && incoming().createdAt == request.time
+        && (isAdmin() || (isAnalyst() && incoming().actionType in ['PLAN_CHANGE', 'QUOTA_OVERRIDE']));
+
+      allow update, delete: if false;
+    }
+  }
+}
