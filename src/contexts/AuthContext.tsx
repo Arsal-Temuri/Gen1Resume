@@ -23,6 +23,7 @@ import type {
   UserAccountRecord,
 } from '../types/rbac';
 import { computeEntitlements, DEFAULT_PLAN_CONFIGS } from '../utils/rbac';
+import { formatFriendlyAccountError, formatFriendlyAuthError } from '../utils/authErrors';
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -110,7 +111,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (!cancelled) setAccount(nextAccount);
           },
           (err) => {
-            if (!cancelled) setAuthError(err.message);
+            console.warn('Account subscription error:', err);
+            if (!cancelled) setAuthError(formatFriendlyAccountError(err));
           }
         );
 
@@ -133,12 +135,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         );
       } catch (err) {
+        console.warn('Account initialization error:', err);
         if (!cancelled) {
-          setAuthError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to initialize your account profile. Please sign in again.'
-          );
+          setAuthError(formatFriendlyAccountError(err));
         }
       } finally {
         if (!cancelled) setAuthLoading(false);
@@ -158,21 +157,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code: unknown }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthError(null);
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError(
-          'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.'
-        );
-      } else {
-        setAuthError(
-          err instanceof Error ? err.message : 'Google sign-in failed. Please try again.'
-        );
+      const friendlyMessage = formatFriendlyAuthError(err);
+      if (friendlyMessage) {
+        console.warn('Google sign-in error:', err);
       }
+      setAuthError(friendlyMessage);
     } finally {
       setSigningIn(false);
     }
