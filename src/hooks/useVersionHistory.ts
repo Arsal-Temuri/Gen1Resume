@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AuditReport } from '../types/audit';
 import type { ApplicationStatus, UserEditRecord, VersionSnapshot } from '../types/history';
 import type { CareerFact } from '../types/profile';
@@ -9,6 +9,7 @@ import {
   subscribeCloudVersions,
   updateCloudVersionTracking,
 } from '../services/firestoreService';
+import { formatFriendlyCloudError } from '../utils/authErrors';
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -28,6 +29,8 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
   const [versions, setVersions] = useState<VersionSnapshot[]>([]);
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [cloudLoading, setCloudLoading] = useState(false);
+  const versionsRef = useRef(versions);
+  versionsRef.current = versions;
 
   useEffect(() => {
     if (!userUid) {
@@ -45,7 +48,9 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
         setCloudLoading(false);
       },
       (err) => {
-        setStorageWarning(err.message);
+        setStorageWarning(
+          formatFriendlyCloudError(err, 'Unable to load your cloud Version History.')
+        );
         setCloudLoading(false);
       }
     );
@@ -55,25 +60,31 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
 
   const commitVersions = useCallback(
     (next: VersionSnapshot[]) => {
+      const previous = versionsRef.current;
+      versionsRef.current = next;
       setVersions(next);
       if (!userUid || isSuspended) return;
 
-      // Sync restored backup or reset state to Firestore
+      // Sync restored backup or reset state to Firestore (delete removed versions + upsert restored ones)
+      const nextIds = new Set(next.map((v) => v.versionId));
+      const removed = previous.filter((v) => !nextIds.has(v.versionId));
+
       void (async () => {
         try {
-          if (next.length === 0) {
-            await Promise.all(versions.map((v) => deleteCloudVersion(userUid, v.versionId)));
-          } else {
+          if (removed.length > 0) {
+            await Promise.all(removed.map((v) => deleteCloudVersion(userUid, v.versionId)));
+          }
+          if (next.length > 0) {
             await Promise.all(next.map((v) => createCloudVersion(userUid, v)));
           }
         } catch (err) {
           setStorageWarning(
-            err instanceof Error ? err.message : 'Unable to sync version history to Firestore.'
+            formatFriendlyCloudError(err, 'Unable to sync version history to cloud.')
           );
         }
       })();
     },
-    [userUid, isSuspended, versions]
+    [userUid, isSuspended]
   );
 
   const saveNewVersion = useCallback(
@@ -119,7 +130,7 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
       if (userUid && !isSuspended) {
         void createCloudVersion(userUid, snapshot).catch((err) => {
           setStorageWarning(
-            err instanceof Error ? err.message : 'Could not save version to cloud history.'
+            formatFriendlyCloudError(err, 'Could not save version to cloud history.')
           );
         });
       }
@@ -131,7 +142,7 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
 
   const duplicateVersion = useCallback(
     (versionId: string): VersionSnapshot | null => {
-      const source = versions.find((v) => v.versionId === versionId);
+      const source = versionsRef.current.find((v) => v.versionId === versionId);
       if (!source) return null;
       const now = new Date().toISOString();
       const copy: VersionSnapshot = {
@@ -149,13 +160,13 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
       if (userUid && !isSuspended) {
         void createCloudVersion(userUid, copy).catch((err) => {
           setStorageWarning(
-            err instanceof Error ? err.message : 'Could not duplicate version in cloud history.'
+            formatFriendlyCloudError(err, 'Could not duplicate version in cloud history.')
           );
         });
       }
       return copy;
     },
-    [versions, userUid, isSuspended]
+    [userUid, isSuspended]
   );
 
   const updateVersionTracking = useCallback(
@@ -166,28 +177,30 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
         applicationNotes?: string;
       }
     ) => {
+      const existing = versionsRef.current.find((v) => v.versionId === versionId);
+      if (!existing) return;
+
       const now = new Date().toISOString();
-      let resolvedStatus: ApplicationStatus = patch.applicationStatus ?? 'draft';
-      let resolvedNotes = patch.applicationNotes ?? '';
+      const resolvedStatus: ApplicationStatus =
+        patch.applicationStatus !== undefined
+          ? patch.applicationStatus
+          : (existing.applicationStatus ?? 'draft');
+      const resolvedNotes: string =
+        patch.applicationNotes !== undefined
+          ? patch.applicationNotes
+          : (existing.applicationNotes ?? '');
 
       setVersions((prev) =>
-        prev.map((v) => {
-          if (v.versionId !== versionId) return v;
-          resolvedStatus =
-            patch.applicationStatus !== undefined
-              ? patch.applicationStatus
-              : (v.applicationStatus ?? 'draft');
-          resolvedNotes =
-            patch.applicationNotes !== undefined
-              ? patch.applicationNotes
-              : (v.applicationNotes ?? '');
-          return {
-            ...v,
-            applicationStatus: resolvedStatus,
-            applicationNotes: resolvedNotes,
-            statusUpdatedAt: now,
-          };
-        })
+        prev.map((v) =>
+          v.versionId === versionId
+            ? {
+                ...v,
+                applicationStatus: resolvedStatus,
+                applicationNotes: resolvedNotes,
+                statusUpdatedAt: now,
+              }
+            : v
+        )
       );
 
       if (userUid && !isSuspended) {
@@ -197,7 +210,7 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
           statusUpdatedAt: now,
         }).catch((err) => {
           setStorageWarning(
-            err instanceof Error ? err.message : 'Could not update application tracking in cloud.'
+            formatFriendlyCloudError(err, 'Could not update application tracking in cloud.')
           );
         });
       }
@@ -211,7 +224,7 @@ export function useVersionHistory(userUid: string | null, isSuspended = false) {
       if (userUid && !isSuspended) {
         void deleteCloudVersion(userUid, versionId).catch((err) => {
           setStorageWarning(
-            err instanceof Error ? err.message : 'Could not delete version from cloud history.'
+            formatFriendlyCloudError(err, 'Could not delete version from cloud history.')
           );
         });
       }

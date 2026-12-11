@@ -35,6 +35,7 @@ import {
   loadCloudMasterProfile,
   saveCloudMasterProfile,
 } from '../services/firestoreService';
+import { formatFriendlyCloudError } from '../utils/authErrors';
 
 export interface ProfileStats {
   totalFacts: number;
@@ -52,9 +53,27 @@ export function useMasterProfile(userUid: string | null, isSuspended = false) {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<MasterProfile | null>(null);
   const persistProfileRef = useRef<(next: MasterProfile | null) => void>(() => {});
+  const profileRef = useRef<MasterProfile | null>(profile);
+  profileRef.current = profile;
 
   useEffect(() => {
+    const flushPendingSave = () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      const pending = pendingSaveRef.current;
+      if (!pending || !userUid || isSuspended) return;
+      pendingSaveRef.current = null;
+      void saveCloudMasterProfile(userUid, pending).catch((err) => {
+        setStorageWarning(
+          formatFriendlyCloudError(err, 'Unable to sync Master Profile Vault to cloud.')
+        );
+      });
+    };
+
     persistProfileRef.current = (next: MasterProfile | null) => {
       if (!userUid || isSuspended) return;
       if (debounceTimerRef.current) {
@@ -62,27 +81,33 @@ export function useMasterProfile(userUid: string | null, isSuspended = false) {
         debounceTimerRef.current = null;
       }
       if (!next) {
+        pendingSaveRef.current = null;
         void deleteCloudMasterProfile(userUid).catch((err) => {
           setStorageWarning(
-            err instanceof Error ? err.message : 'Unable to clear cloud Master Profile Vault.'
+            formatFriendlyCloudError(err, 'Unable to clear cloud Master Profile Vault.')
           );
         });
         return;
       }
+      pendingSaveRef.current = next;
       debounceTimerRef.current = setTimeout(() => {
-        void saveCloudMasterProfile(userUid, next).catch((err) => {
+        debounceTimerRef.current = null;
+        const toSave = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        if (!toSave) return;
+        void saveCloudMasterProfile(userUid, toSave).catch((err) => {
           setStorageWarning(
-            err instanceof Error ? err.message : 'Unable to sync Master Profile Vault to cloud.'
+            formatFriendlyCloudError(err, 'Unable to sync Master Profile Vault to cloud.')
           );
         });
       }, 350);
     };
 
+    window.addEventListener('pagehide', flushPendingSave);
+
     return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
+      window.removeEventListener('pagehide', flushPendingSave);
+      flushPendingSave();
     };
   }, [userUid, isSuspended]);
 
@@ -117,7 +142,7 @@ export function useMasterProfile(userUid: string | null, isSuspended = false) {
       .catch((err) => {
         if (cancelled) return;
         setStorageWarning(
-          err instanceof Error ? err.message : 'Unable to load your cloud Master Profile Vault.'
+          formatFriendlyCloudError(err, 'Unable to load your cloud Master Profile Vault.')
         );
         setCloudLoading(false);
       });
@@ -128,6 +153,7 @@ export function useMasterProfile(userUid: string | null, isSuspended = false) {
   }, [userUid]);
 
   const commitProfile = useCallback((next: MasterProfile | null) => {
+    profileRef.current = next;
     setProfileState(next);
     if (next) setLocalDraftCandidate(null);
     persistProfileRef.current(next);
@@ -465,159 +491,146 @@ export function useMasterProfile(userUid: string | null, isSuspended = false) {
       content: string;
       category?: SkillCategory;
       label?: string;
-    }) => {
+    }): string | null => {
       const trimmed = params.content.trim();
       if (!trimmed) return null;
+
+      const now = new Date().toISOString();
+      const base = ensureBaseProfile(profileRef.current, now);
+      let counters = base.idCounters;
       let createdId: string | null = null;
+      let updated: MasterProfile | null = null;
 
-      setProfileState((prev) => {
-        const now = new Date().toISOString();
-        const base = ensureBaseProfile(prev, now);
-        let counters = base.idCounters;
-
-        if (params.section === 'skills') {
-          const alloc = nextSkillFactId(counters);
-          counters = alloc.counters;
-          createdId = alloc.id;
-          const category = params.category ?? 'Other Technical Skills';
-          const updated: MasterProfile = {
-            ...base,
-            updatedAt: now,
-            skills: [
-              ...base.skills,
-              { id: alloc.id, name: trimmed, category, factId: alloc.id },
-            ],
-            facts: {
-              ...base.facts,
-              [alloc.id]: {
-                fact_id: alloc.id,
-                section: 'skills',
-                parent_id: 'SKL',
-                field: 'skill',
-                label: category,
-                category,
-                content: trimmed,
-                status: 'PENDING',
-                created_at: now,
-                updated_at: now,
-                source: 'manual_entry',
-              },
+      if (params.section === 'skills') {
+        const alloc = nextSkillFactId(counters);
+        counters = alloc.counters;
+        createdId = alloc.id;
+        const category = params.category ?? 'Other Technical Skills';
+        updated = {
+          ...base,
+          updatedAt: now,
+          skills: [
+            ...base.skills,
+            { id: alloc.id, name: trimmed, category, factId: alloc.id },
+          ],
+          facts: {
+            ...base.facts,
+            [alloc.id]: {
+              fact_id: alloc.id,
+              section: 'skills',
+              parent_id: 'SKL',
+              field: 'skill',
+              label: category,
+              category,
+              content: trimmed,
+              status: 'PENDING',
+              created_at: now,
+              updated_at: now,
+              source: 'manual_entry',
             },
-            idCounters: counters,
-          };
-          persistProfileRef.current(updated);
-          return updated;
-        }
-
-        if (params.section === 'experience') {
-          const targetExp =
-            base.experience.find((e) => e.id === params.parentId) ?? base.experience[0];
-          if (!targetExp) return base;
-          const alloc = nextExperienceBulletId(counters, targetExp.id);
-          counters = alloc.counters;
-          createdId = alloc.id;
-          const updated: MasterProfile = {
-            ...base,
-            updatedAt: now,
-            experience: base.experience.map((e) =>
-              e.id === targetExp.id
-                ? { ...e, bulletFactIds: [...e.bulletFactIds, alloc.id] }
-                : e
-            ),
-            facts: {
-              ...base.facts,
-              [alloc.id]: {
-                fact_id: alloc.id,
-                section: 'experience',
-                parent_id: targetExp.id,
-                field: 'bullet',
-                label: `${targetExp.company} — Experience Bullet`,
-                content: trimmed,
-                status: 'PENDING',
-                created_at: now,
-                updated_at: now,
-                source: 'manual_entry',
-              },
+          },
+          idCounters: counters,
+        };
+      } else if (params.section === 'experience') {
+        const targetExp =
+          base.experience.find((e) => e.id === params.parentId) ?? base.experience[0];
+        if (!targetExp) return null;
+        const alloc = nextExperienceBulletId(counters, targetExp.id);
+        counters = alloc.counters;
+        createdId = alloc.id;
+        updated = {
+          ...base,
+          updatedAt: now,
+          experience: base.experience.map((e) =>
+            e.id === targetExp.id
+              ? { ...e, bulletFactIds: [...e.bulletFactIds, alloc.id] }
+              : e
+          ),
+          facts: {
+            ...base.facts,
+            [alloc.id]: {
+              fact_id: alloc.id,
+              section: 'experience',
+              parent_id: targetExp.id,
+              field: 'bullet',
+              label: `${targetExp.company} — Experience Bullet`,
+              content: trimmed,
+              status: 'PENDING',
+              created_at: now,
+              updated_at: now,
+              source: 'manual_entry',
             },
-            idCounters: counters,
-          };
-          persistProfileRef.current(updated);
-          return updated;
-        }
-
-        if (params.section === 'projects') {
-          const targetPrj =
-            base.projects.find((p) => p.id === params.parentId) ?? base.projects[0];
-          if (!targetPrj) return base;
-          const alloc = nextProjectBulletId(counters, targetPrj.id);
-          counters = alloc.counters;
-          createdId = alloc.id;
-          const updated: MasterProfile = {
-            ...base,
-            updatedAt: now,
-            projects: base.projects.map((p) =>
-              p.id === targetPrj.id
-                ? { ...p, bulletFactIds: [...p.bulletFactIds, alloc.id] }
-                : p
-            ),
-            facts: {
-              ...base.facts,
-              [alloc.id]: {
-                fact_id: alloc.id,
-                section: 'projects',
-                parent_id: targetPrj.id,
-                field: 'bullet',
-                label: `${targetPrj.projectName} — Project Bullet`,
-                content: trimmed,
-                status: 'PENDING',
-                created_at: now,
-                updated_at: now,
-                source: 'manual_entry',
-              },
+          },
+          idCounters: counters,
+        };
+      } else if (params.section === 'projects') {
+        const targetPrj =
+          base.projects.find((p) => p.id === params.parentId) ?? base.projects[0];
+        if (!targetPrj) return null;
+        const alloc = nextProjectBulletId(counters, targetPrj.id);
+        counters = alloc.counters;
+        createdId = alloc.id;
+        updated = {
+          ...base,
+          updatedAt: now,
+          projects: base.projects.map((p) =>
+            p.id === targetPrj.id
+              ? { ...p, bulletFactIds: [...p.bulletFactIds, alloc.id] }
+              : p
+          ),
+          facts: {
+            ...base.facts,
+            [alloc.id]: {
+              fact_id: alloc.id,
+              section: 'projects',
+              parent_id: targetPrj.id,
+              field: 'bullet',
+              label: `${targetPrj.projectName} — Project Bullet`,
+              content: trimmed,
+              status: 'PENDING',
+              created_at: now,
+              updated_at: now,
+              source: 'manual_entry',
             },
-            idCounters: counters,
-          };
-          persistProfileRef.current(updated);
-          return updated;
-        }
-
-        if (params.section === 'education') {
-          const targetEdu =
-            base.education.find((e) => e.id === params.parentId) ?? base.education[0];
-          if (!targetEdu) return base;
-          const alloc = nextEducationFactId(counters, targetEdu.id);
-          counters = alloc.counters;
-          createdId = alloc.id;
-          const updated: MasterProfile = {
-            ...base,
-            updatedAt: now,
-            education: base.education.map((e) =>
-              e.id === targetEdu.id ? { ...e, factIds: [...e.factIds, alloc.id] } : e
-            ),
-            facts: {
-              ...base.facts,
-              [alloc.id]: {
-                fact_id: alloc.id,
-                section: 'education',
-                parent_id: targetEdu.id,
-                field: 'achievement',
-                label: params.label || 'Education Detail',
-                content: trimmed,
-                status: 'PENDING',
-                created_at: now,
-                updated_at: now,
-                source: 'manual_entry',
-              },
+          },
+          idCounters: counters,
+        };
+      } else if (params.section === 'education') {
+        const targetEdu =
+          base.education.find((e) => e.id === params.parentId) ?? base.education[0];
+        if (!targetEdu) return null;
+        const alloc = nextEducationFactId(counters, targetEdu.id);
+        counters = alloc.counters;
+        createdId = alloc.id;
+        updated = {
+          ...base,
+          updatedAt: now,
+          education: base.education.map((e) =>
+            e.id === targetEdu.id ? { ...e, factIds: [...e.factIds, alloc.id] } : e
+          ),
+          facts: {
+            ...base.facts,
+            [alloc.id]: {
+              fact_id: alloc.id,
+              section: 'education',
+              parent_id: targetEdu.id,
+              field: 'achievement',
+              label: params.label || 'Education Detail',
+              content: trimmed,
+              status: 'PENDING',
+              created_at: now,
+              updated_at: now,
+              source: 'manual_entry',
             },
-            idCounters: counters,
-          };
-          persistProfileRef.current(updated);
-          return updated;
-        }
+          },
+          idCounters: counters,
+        };
+      }
 
-        return base;
-      });
-
+      if (!updated || !createdId) return null;
+      profileRef.current = updated;
+      setProfileState(updated);
+      persistProfileRef.current(updated);
       return createdId;
     },
     []
@@ -873,51 +886,48 @@ export function useMasterProfile(userUid: string | null, isSuspended = false) {
       const issuer = entry.issuer.trim();
       const date = entry.date.trim();
       const detail = entry.detail.trim();
-      let createdId: string | null = null;
 
-      setProfileState((prev) => {
-        const now = new Date().toISOString();
-        const base = ensureBaseProfile(prev, now);
-        const alloc = nextCredentialFactId(base.idCounters);
-        createdId = alloc.id;
+      const now = new Date().toISOString();
+      const base = ensureBaseProfile(profileRef.current, now);
+      const alloc = nextCredentialFactId(base.idCounters);
 
-        const updated: MasterProfile = {
-          ...base,
-          updatedAt: now,
-          credentials: [
-            ...(base.credentials ?? []),
-            {
-              id: alloc.id,
-              category,
-              title,
-              issuer,
-              date,
-              detail,
-              factId: alloc.id,
-            },
-          ],
-          facts: {
-            ...base.facts,
-            [alloc.id]: {
-              fact_id: alloc.id,
-              section: 'credentials',
-              parent_id: 'CRD',
-              field: 'credential',
-              label: category,
-              content: formatCredentialFactContent({ title, issuer, date, detail }),
-              status: 'PENDING',
-              created_at: now,
-              updated_at: now,
-              source: 'manual_entry',
-            },
+      const updated: MasterProfile = {
+        ...base,
+        updatedAt: now,
+        credentials: [
+          ...(base.credentials ?? []),
+          {
+            id: alloc.id,
+            category,
+            title,
+            issuer,
+            date,
+            detail,
+            factId: alloc.id,
           },
-          idCounters: alloc.counters,
-        };
-        persistProfileRef.current(updated);
-        return updated;
-      });
+        ],
+        facts: {
+          ...base.facts,
+          [alloc.id]: {
+            fact_id: alloc.id,
+            section: 'credentials',
+            parent_id: 'CRD',
+            field: 'credential',
+            label: category,
+            content: formatCredentialFactContent({ title, issuer, date, detail }),
+            status: 'PENDING',
+            created_at: now,
+            updated_at: now,
+            source: 'manual_entry',
+          },
+        },
+        idCounters: alloc.counters,
+      };
 
-      return createdId;
+      profileRef.current = updated;
+      setProfileState(updated);
+      persistProfileRef.current(updated);
+      return alloc.id;
     },
     []
   );

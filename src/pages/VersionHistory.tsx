@@ -137,7 +137,16 @@ export const VersionHistoryPage: React.FC<{
     return versions.filter((v) => (v.applicationStatus ?? 'draft') === statusFilter);
   }, [versions, statusFilter]);
 
+  const isSuspended = entitlements.status === 'suspended';
+
   const handleStatusChange = (ver: VersionSnapshot, nextStatus: ApplicationStatus) => {
+    if (isSuspended) {
+      onNotify('Account suspended', {
+        description: 'Cloud updates are disabled while your account is suspended.',
+        tone: 'warning',
+      });
+      return;
+    }
     onUpdateVersionTracking(ver.versionId, { applicationStatus: nextStatus });
     const label = APPLICATION_STATUSES.find((s) => s.value === nextStatus)?.label ?? nextStatus;
     onNotify(`Updated status to ${label}`, {
@@ -148,11 +157,18 @@ export const VersionHistoryPage: React.FC<{
 
   const handleSaveNotes = () => {
     if (!inspectVersion) return;
+    if (isSuspended) {
+      onNotify('Account suspended', {
+        description: 'Cloud updates are disabled while your account is suspended.',
+        tone: 'warning',
+      });
+      return;
+    }
     onUpdateVersionTracking(inspectVersion.versionId, {
       applicationNotes: notesDraft.trim(),
     });
     onNotify('Application notes saved', {
-      description: 'Saved locally without modifying the immutable resume snapshot.',
+      description: 'Saved to your private cloud history without modifying the immutable resume snapshot.',
       tone: 'success',
     });
   };
@@ -186,20 +202,39 @@ export const VersionHistoryPage: React.FC<{
   const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (isSuspended) {
+      onNotify('Account suspended', {
+        description: 'Importing a backup into your cloud vault is disabled while your account is suspended.',
+        tone: 'warning',
+      });
+      if (importInputRef.current) importInputRef.current.value = '';
+      return;
+    }
     try {
       const text = await file.text();
       const restored = parseAndValidateBackupJson(text);
+      const warnings = [...restored.warnings];
+      let versionsToRestore = restored.versions;
+
+      if (entitlements.role !== 'admin' && versionsToRestore.length > entitlements.maxSavedVersions) {
+        const skipped = versionsToRestore.length - entitlements.maxSavedVersions;
+        versionsToRestore = versionsToRestore.slice(0, entitlements.maxSavedVersions);
+        warnings.push(
+          `Kept the ${entitlements.maxSavedVersions} most recent version(s) allowed on your ${entitlements.activePlan.name} plan (${skipped} omitted).`
+        );
+      }
+
       onRestoreBackup({
         profile: restored.profile,
-        versions: restored.versions,
+        versions: versionsToRestore,
         settings: restored.settings,
       });
       onNotify('Application backup imported', {
         description:
-          restored.warnings.length > 0
-            ? restored.warnings.join(' ')
-            : `Restored ${restored.versions.length} version snapshot(s).`,
-        tone: restored.warnings.length > 0 ? 'warning' : 'success',
+          warnings.length > 0
+            ? warnings.join(' ')
+            : `Restored ${versionsToRestore.length} version snapshot(s) to your cloud history.`,
+        tone: warnings.length > 0 ? 'warning' : 'success',
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to import backup JSON.';
@@ -258,6 +293,7 @@ export const VersionHistoryPage: React.FC<{
           <Button
             size="sm"
             variant="secondary"
+            disabled={isSuspended}
             onClick={() => importInputRef.current?.click()}
           >
             <Upload className="w-3.5 h-3.5" aria-hidden="true" />
@@ -274,11 +310,12 @@ export const VersionHistoryPage: React.FC<{
           <Button
             size="sm"
             variant="ghost"
+            disabled={isSuspended}
             onClick={() => setConfirmResetOpen(true)}
             className="text-[#DC2626] dark:text-red-400"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            Reset Storage
+            Reset Workspace
           </Button>
         </div>
       </div>
@@ -427,7 +464,16 @@ export const VersionHistoryPage: React.FC<{
                     <Button
                       size="sm"
                       variant="secondary"
+                      disabled={isSuspended}
                       onClick={() => {
+                        if (!entitlements.canSaveMoreVersions) {
+                          onNotify('Saved version limit reached', {
+                            description: `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} saved versions. Delete an older version or upgrade your plan to duplicate this snapshot.`,
+                            tone: 'warning',
+                          });
+                          onGoToPlans();
+                          return;
+                        }
                         const copy = onDuplicateVersion(ver.versionId);
                         if (copy) {
                           onNotify('Version duplicated', {
@@ -451,6 +497,7 @@ export const VersionHistoryPage: React.FC<{
                     <Button
                       size="sm"
                       variant="danger"
+                      disabled={isSuspended}
                       aria-label={`Delete version ${ver.targetRole}`}
                       onClick={() => setDeleteTarget(ver)}
                     >
@@ -627,21 +674,21 @@ export const VersionHistoryPage: React.FC<{
           }
         }}
         title="Delete saved version?"
-        description={`This permanently deletes "${deleteTarget?.targetRole ?? ''}" (${deleteTarget?.companyName ?? ''}) from local Version History. Export a JSON backup first if you want to keep a copy.`}
+        description={`This permanently deletes "${deleteTarget?.targetRole ?? ''}" (${deleteTarget?.companyName ?? ''}) from your cloud Version History. Export a JSON backup first if you want to keep a copy.`}
         confirmLabel="Delete Version"
         destructive
       />
 
-      {/* Reset Local Storage Confirmation */}
+      {/* Reset Workspace Confirmation */}
       <ConfirmDialog
         open={confirmResetOpen}
         onClose={() => setConfirmResetOpen(false)}
         onConfirm={() => {
           onResetAllData();
-          onNotify('Local application data reset', { tone: 'neutral' });
+          onNotify('Workspace data reset', { tone: 'neutral' });
         }}
-        title="Reset all local Gen1Resume data?"
-        description="This clears your Master Profile, all saved Version History snapshots, and settings from browser storage. Consider exporting a JSON backup first."
+        title="Reset all Gen1Resume workspace data?"
+        description="This permanently clears your cloud Master Profile, all saved Version History snapshots, and local preferences. Export a JSON backup first if you want a copy."
         confirmLabel="Reset All Data"
         destructive
       />

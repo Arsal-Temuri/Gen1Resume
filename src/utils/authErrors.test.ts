@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatFriendlyAccountError, formatFriendlyAuthError } from './authErrors.ts';
+import {
+  formatFriendlyAccountError,
+  formatFriendlyAuthError,
+  formatFriendlyCloudError,
+} from './authErrors.ts';
 
 test('formatFriendlyAuthError returns null when user cancels or closes Google sign-in', () => {
   assert.equal(formatFriendlyAuthError({ code: 'auth/user-cancelled' }), null);
@@ -31,4 +35,24 @@ test('formatFriendlyAccountError strips raw Firestore JSON blobs', () => {
     new Error('{"error":"Missing or insufficient permissions","operationType":"get"}')
   );
   assert.doesNotMatch(msg, /\{|permission/i);
+});
+
+test('formatFriendlyCloudError strips raw Firestore JSON blobs and surfaces calm permission guidance', () => {
+  const permMsg = formatFriendlyCloudError(
+    new Error('{"error":"Missing or insufficient permissions.","operationType":"write"}')
+  );
+  assert.doesNotMatch(permMsg, /\{|operationType/i);
+  assert.match(permMsg, /permission/i);
+
+  const genericJsonMsg = formatFriendlyCloudError(
+    new Error('{"error":"DEADLINE_EXCEEDED","operationType":"update"}'),
+    'Could not save profile.'
+  );
+  assert.equal(genericJsonMsg, 'Could not save profile.');
+
+  const cleanMsg = formatFriendlyCloudError(new Error('Your plan limit has been reached.'));
+  assert.equal(cleanMsg, 'Your plan limit has been reached.');
+
+  const emptyMsg = formatFriendlyCloudError(null, 'Fallback message.');
+  assert.equal(emptyMsg, 'Fallback message.');
 });

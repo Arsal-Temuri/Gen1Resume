@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -35,6 +35,7 @@ import {
   PLAN_TIER_ORDER,
   ROLE_LABELS,
 } from '../utils/rbac';
+import { formatFriendlyCloudError } from '../utils/authErrors';
 import { Button, Card, Input, SegmentedControl } from '../components/shared/ui';
 
 type AdminTab = 'users' | 'plans' | 'audit';
@@ -69,12 +70,28 @@ export const AdminConsolePage: React.FC<{
   const [drafts, setDrafts] = useState<Record<string, UserDraft>>({});
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
 
-  // Plan editor drafts
+  // Plan editor drafts (preserve unsaved inline edits across live Firestore snapshots)
   const [planDrafts, setPlanDrafts] = useState<Record<PlanTier, PlanConfigRecord>>(planConfigs);
+  const dirtyPlanIdsRef = useRef<Set<PlanTier>>(new Set());
   const [savingPlanId, setSavingPlanId] = useState<PlanTier | null>(null);
 
+  const updatePlanDraft = (
+    planId: PlanTier,
+    updater: (current: PlanConfigRecord) => PlanConfigRecord
+  ) => {
+    dirtyPlanIdsRef.current.add(planId);
+    setPlanDrafts((prev) => ({
+      ...prev,
+      [planId]: updater(prev[planId]),
+    }));
+  };
+
   useEffect(() => {
-    setPlanDrafts(planConfigs);
+    setPlanDrafts((prev) => ({
+      free: dirtyPlanIdsRef.current.has('free') ? prev.free : planConfigs.free,
+      pro: dirtyPlanIdsRef.current.has('pro') ? prev.pro : planConfigs.pro,
+      enterprise: dirtyPlanIdsRef.current.has('enterprise') ? prev.enterprise : planConfigs.enterprise,
+    }));
   }, [planConfigs]);
 
   useEffect(() => {
@@ -83,11 +100,17 @@ export const AdminConsolePage: React.FC<{
 
     const unsubUsers = subscribeAllUsers(
       (list) => setUsers(list),
-      (err) => setLoadingError(err.message)
+      (err) =>
+        setLoadingError(
+          formatFriendlyCloudError(err, 'Could not load user accounts right now. Please refresh.')
+        )
     );
     const unsubLogs = subscribeRbacAuditLogs(
       (logs) => setAuditLogs(logs),
-      (err) => setLoadingError(err.message)
+      (err) =>
+        setLoadingError(
+          formatFriendlyCloudError(err, 'Could not load audit logs right now. Please refresh.')
+        )
     );
 
     return () => {
@@ -189,7 +212,10 @@ export const AdminConsolePage: React.FC<{
       );
     } catch (err) {
       onNotify('Could not update user account', {
-        description: err instanceof Error ? err.message : 'Insufficient permissions.',
+        description: formatFriendlyCloudError(
+          err,
+          'You do not have permission to update this account.'
+        ),
         tone: 'error',
       });
     } finally {
@@ -200,14 +226,24 @@ export const AdminConsolePage: React.FC<{
   const handleSavePlan = async (planId: PlanTier) => {
     if (!entitlements.canManagePlanConfigs) return;
     const draft = planDrafts[planId];
+    const trimmedName = draft.name.trim();
+    const trimmedTagline = draft.tagline.trim();
+    if (!trimmedName || !trimmedTagline) {
+      onNotify('Missing required plan details', {
+        description: 'Display name and tagline cannot be empty.',
+        tone: 'warning',
+      });
+      return;
+    }
+
     setSavingPlanId(planId);
     try {
       await adminSavePlanConfig({
         actor,
         config: {
           planId: draft.planId,
-          name: draft.name,
-          tagline: draft.tagline,
+          name: trimmedName,
+          tagline: trimmedTagline,
           monthlyPriceUsd: draft.monthlyPriceUsd,
           monthlyAiLimit: draft.monthlyAiLimit,
           maxSavedVersions: draft.maxSavedVersions,
@@ -216,13 +252,17 @@ export const AdminConsolePage: React.FC<{
           allowPriorityTailoring: draft.allowPriorityTailoring,
         },
       });
-      onNotify(`Saved ${draft.name} plan configuration`, {
+      dirtyPlanIdsRef.current.delete(planId);
+      onNotify(`Saved ${trimmedName} plan configuration`, {
         description: 'New limits apply immediately across client UI and server API enforcement.',
         tone: 'success',
       });
     } catch (err) {
       onNotify('Failed to update plan configuration', {
-        description: err instanceof Error ? err.message : 'Permission denied.',
+        description: formatFriendlyCloudError(
+          err,
+          'Could not save plan settings. Please verify your admin permissions.'
+        ),
         tone: 'error',
       });
     } finally {
@@ -242,7 +282,7 @@ export const AdminConsolePage: React.FC<{
             RBAC, Accounts & Monetization Control
           </h1>
           <p className="mt-1 text-sm text-[#52525B] dark:text-[#A1A1AA]">
-            Manage user roles, subscription tiers, monthly AI quota overrides, and inspect
+            Manage user roles, subscription tiers, monthly resume quota overrides, and inspect
             immutable RBAC audit logs.
           </p>
         </div>
@@ -287,7 +327,7 @@ export const AdminConsolePage: React.FC<{
         </Card>
         <Card padding="sm">
           <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
-            AI Ops ({currentPeriodKey})
+            Tailored Resumes ({currentPeriodKey})
           </p>
           <p className="mt-1 text-2xl font-semibold font-mono tabular-nums">
             {summaryStats.monthlyAiOps}
@@ -437,7 +477,7 @@ export const AdminConsolePage: React.FC<{
                             onChange={(e) =>
                               patchDraft(u, { monthlyQuotaOverride: e.target.value })
                             }
-                            title="Custom monthly AI quota override (0 = inherit plan default)"
+                            title="Custom monthly resume quota override (0 = inherit plan default)"
                             className="w-20 h-8 px-2 rounded-md border text-xs font-mono tabular-nums bg-white dark:bg-[#121214] border-[#E4E4E7] dark:border-[#27272A] disabled:opacity-55"
                           />
                         </div>
@@ -475,7 +515,7 @@ export const AdminConsolePage: React.FC<{
                               variant="ghost"
                               disabled={isBusy}
                               onClick={() => void handleSaveUser(u, true)}
-                              title="Reset monthly AI usage counter to 0"
+                              title="Reset monthly resume usage counter to 0"
                             >
                               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                               Reset
@@ -541,10 +581,7 @@ export const AdminConsolePage: React.FC<{
                   disabled={readOnly || isBusy}
                   value={draft.name}
                   onChange={(e) =>
-                    setPlanDrafts((prev) => ({
-                      ...prev,
-                      [planId]: { ...prev[planId], name: e.target.value },
-                    }))
+                    updatePlanDraft(planId, (cur) => ({ ...cur, name: e.target.value }))
                   }
                 />
 
@@ -553,10 +590,7 @@ export const AdminConsolePage: React.FC<{
                   disabled={readOnly || isBusy}
                   value={draft.tagline}
                   onChange={(e) =>
-                    setPlanDrafts((prev) => ({
-                      ...prev,
-                      [planId]: { ...prev[planId], tagline: e.target.value },
-                    }))
+                    updatePlanDraft(planId, (cur) => ({ ...cur, tagline: e.target.value }))
                   }
                 />
 
@@ -569,29 +603,23 @@ export const AdminConsolePage: React.FC<{
                     disabled={readOnly || isBusy}
                     value={String(draft.monthlyPriceUsd)}
                     onChange={(e) =>
-                      setPlanDrafts((prev) => ({
-                        ...prev,
-                        [planId]: {
-                          ...prev[planId],
-                          monthlyPriceUsd: Number(e.target.value) || 0,
-                        },
+                      updatePlanDraft(planId, (cur) => ({
+                        ...cur,
+                        monthlyPriceUsd: Number(e.target.value) || 0,
                       }))
                     }
                   />
                   <Input
-                    label="AI Ops / mo"
+                    label="Resumes / mo"
                     type="number"
                     min={1}
                     max={100000}
                     disabled={readOnly || isBusy}
                     value={String(draft.monthlyAiLimit)}
                     onChange={(e) =>
-                      setPlanDrafts((prev) => ({
-                        ...prev,
-                        [planId]: {
-                          ...prev[planId],
-                          monthlyAiLimit: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
-                        },
+                      updatePlanDraft(planId, (cur) => ({
+                        ...cur,
+                        monthlyAiLimit: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                       }))
                     }
                   />
@@ -603,12 +631,9 @@ export const AdminConsolePage: React.FC<{
                     disabled={readOnly || isBusy}
                     value={String(draft.maxSavedVersions)}
                     onChange={(e) =>
-                      setPlanDrafts((prev) => ({
-                        ...prev,
-                        [planId]: {
-                          ...prev[planId],
-                          maxSavedVersions: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
-                        },
+                      updatePlanDraft(planId, (cur) => ({
+                        ...cur,
+                        maxSavedVersions: Math.max(1, Number.parseInt(e.target.value, 10) || 1),
                       }))
                     }
                   />
@@ -632,10 +657,7 @@ export const AdminConsolePage: React.FC<{
                         disabled={readOnly || isBusy}
                         checked={draft[field]}
                         onChange={(e) =>
-                          setPlanDrafts((prev) => ({
-                            ...prev,
-                            [planId]: { ...prev[planId], [field]: e.target.checked },
-                          }))
+                          updatePlanDraft(planId, (cur) => ({ ...cur, [field]: e.target.checked }))
                         }
                         className="rounded border-zinc-300"
                       />

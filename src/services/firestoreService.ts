@@ -23,7 +23,6 @@ import type {
   PlanTier,
   RbacAuditActionType,
   RbacAuditLogRecord,
-  UsageActionType,
   UsageEventRecord,
   UserAccountRecord,
   UserRole,
@@ -341,46 +340,6 @@ export function subscribePlanConfigs(
   return () => {
     for (const unsub of unsubscribers) unsub();
   };
-}
-
-/**
- * Atomically increments the user's monthly AI usage counter and appends an immutable
- * usage event in a single Firestore writeBatch (enforced by Pillar 7 getAfter rules).
- */
-export async function recordMeteredAiUsage(
-  account: UserAccountRecord,
-  action: UsageActionType,
-  targetLabel: string
-): Promise<void> {
-  const currentPeriodKey = getCurrentUsagePeriodKey();
-  const isSamePeriod = account.usagePeriodKey === currentPeriodKey;
-  const nextCount = isSamePeriod ? account.monthlyUsageCount + 1 : 1;
-
-  const userRef = doc(db, 'users', account.uid);
-  const eventId = makeSafeId('evt');
-  const eventPath = `users/${account.uid}/usageEvents/${eventId}`;
-  const eventRef = doc(db, 'users', account.uid, 'usageEvents', eventId);
-
-  const batch = writeBatch(db);
-  batch.update(userRef, {
-    monthlyUsageCount: nextCount,
-    usagePeriodKey: currentPeriodKey,
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(eventRef, {
-    ownerId: account.uid,
-    action,
-    planSnapshot: account.plan,
-    periodKey: currentPeriodKey,
-    targetLabel: targetLabel.trim().slice(0, 160),
-    createdAt: serverTimestamp(),
-  });
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, eventPath);
-  }
 }
 
 export function subscribeUserUsageEvents(
@@ -861,7 +820,7 @@ export async function adminSavePlanConfig(params: {
     actionType: 'PLAN_CONFIG_UPDATE' as RbacAuditActionType,
     targetId: config.planId,
     summary:
-      `Updated ${config.planId} tier: $${payload.monthlyPriceUsd}/mo, ${payload.monthlyAiLimit} AI ops/mo, ${payload.maxSavedVersions} versions, DOCX=${payload.allowDocxExport}, Compare=${payload.allowVersionCompare}`.slice(
+      `Updated ${config.planId} tier: $${payload.monthlyPriceUsd}/mo, ${payload.monthlyAiLimit} resumes/mo, ${payload.maxSavedVersions} versions, DOCX=${payload.allowDocxExport}, Compare=${payload.allowVersionCompare}`.slice(
         0,
         400
       ),

@@ -75,7 +75,7 @@ export function getEffectiveMonthlyUsage(
   account: Pick<UserAccountRecord, 'monthlyUsageCount' | 'usagePeriodKey'>,
   currentPeriodKey: string = getCurrentUsagePeriodKey()
 ): number {
-  if (account.usagePeriodKey !== currentPeriodKey) {
+  if (!account.usagePeriodKey || account.usagePeriodKey < currentPeriodKey) {
     return 0;
   }
   return Math.max(0, Math.floor(account.monthlyUsageCount || 0));
@@ -131,7 +131,7 @@ export function computeEntitlements(
     aiBlockReason =
       'Your account is currently suspended. Contact an administrator to restore access.';
   } else if (remainingQuota <= 0) {
-    aiBlockReason = `Monthly AI quota reached (${effectiveUsage}/${effectiveLimit} operations in ${currentPeriodKey}). Upgrade your plan or request a quota increase.`;
+    aiBlockReason = `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`;
   }
 
   return {

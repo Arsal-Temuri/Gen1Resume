@@ -89,3 +89,17 @@ test('Dirty Dozen #10-#12: blocks analyst self-upgrade/role escalation, locks au
   assert.match(rulesSource, /match \/rbacAuditLogs\/\{logId\}[\s\S]*allow update, delete: if false;/);
   assert.match(rulesSource, /function isValidId\(id\)[\s\S]*\^\[a-zA-Z0-9_\\\\-\]\+\$/);
 });
+
+test('Anti-rollover bypass: usagePeriodKey and usageEvents.periodKey are pinned to server currentUtcPeriodKey()', () => {
+  assert.match(
+    rulesSource,
+    /function currentUtcPeriodKey\(\)\s*\{[\s\S]*request\.time\.year\(\)[\s\S]*request\.time\.month\(\)/,
+    'currentUtcPeriodKey() must derive YYYY-MM from authoritative server request.time'
+  );
+  const matches = rulesSource.match(/currentUtcPeriodKey\(\)/g) ?? [];
+  assert.ok(
+    matches.length >= 4,
+    `Expected currentUtcPeriodKey() definition + at least 3 enforcement sites (users create, users update, usageEvents create), found ${matches.length}`
+  );
+});
+

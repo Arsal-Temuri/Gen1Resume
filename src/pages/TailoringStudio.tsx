@@ -18,7 +18,7 @@ import type { ProfileStats } from '../hooks/useMasterProfile';
 import type { AuditReport, ExportSafetyCheckResult } from '../types/audit';
 import type { UserEditRecord, VersionSnapshot } from '../types/history';
 import type { CareerFact, MasterProfile } from '../types/profile';
-import type { EffectiveEntitlements, UsageActionType } from '../types/rbac';
+import type { EffectiveEntitlements } from '../types/rbac';
 import type {
   GeneratedResume,
   JobDescription,
@@ -112,7 +112,6 @@ export const TailoringStudio: React.FC<{
   onGoToProfile: () => void;
   onGoToPlans: () => void;
   entitlements: EffectiveEntitlements;
-  onRecordAiUsage: (action: UsageActionType, targetLabel: string) => Promise<void>;
   onNotify: (
     title: string,
     opts?: { description?: string; tone?: 'neutral' | 'success' | 'warning' | 'error' }
@@ -126,7 +125,6 @@ export const TailoringStudio: React.FC<{
   onGoToProfile,
   onGoToPlans,
   entitlements,
-  onRecordAiUsage,
   onNotify,
 }) => {
   const [rightMode, setRightMode] = useState<'audit' | 'preview'>('audit');
@@ -321,13 +319,7 @@ export const TailoringStudio: React.FC<{
         controller.signal
       );
 
-      const targetLabel =
-        workspace.jobDescription.targetRole.trim() ||
-        result.resume.generation_metadata.target_role ||
-        'Tailored Resume';
-      void onRecordAiUsage('tailor', targetLabel).catch((usageErr) => {
-        console.error('Failed to record tailoring usage:', usageErr);
-      });
+      // Tailoring credit is atomically metered on the server during /api/gemini/tailor.
 
       let savedVersionId: string | null = null;
       let snapshotFacts = profile.facts;
@@ -396,9 +388,11 @@ export const TailoringStudio: React.FC<{
 
   const handleReaudit = async () => {
     if (!workspace.resume || isReauditing || isGenerating) return;
-    if (!entitlements.canRunAiOperations) {
-      onNotify('Monthly AI quota reached', {
-        description: entitlements.aiBlockReason ?? 'Upgrade your plan to continue auditing.',
+    if (entitlements.status === 'suspended') {
+      onNotify('Account suspended', {
+        description:
+          entitlements.aiBlockReason ??
+          'Your account is currently suspended. Contact an administrator to restore access.',
         tone: 'warning',
       });
       return;
@@ -425,12 +419,6 @@ export const TailoringStudio: React.FC<{
         auditProfile,
         workspace.auditReport
       );
-      void onRecordAiUsage(
-        'audit',
-        workspace.jobDescription.targetRole.trim() || 'Re-Audit'
-      ).catch((usageErr) => {
-        console.error('Failed to record audit usage:', usageErr);
-      });
       onWorkspaceChange((prev) => ({
         ...prev,
         auditReport: nextAudit,
@@ -712,6 +700,21 @@ export const TailoringStudio: React.FC<{
 
   const handleSaveEditedSnapshot = () => {
     if (!workspace.resume || !workspace.auditReport || !workspace.matchScoreResult) return;
+    if (entitlements.status === 'suspended') {
+      onNotify('Account suspended', {
+        description: 'Cloud writes are disabled while your account is suspended.',
+        tone: 'warning',
+      });
+      return;
+    }
+    if (!entitlements.canSaveMoreVersions) {
+      onNotify('Saved version limit reached', {
+        description: `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version or upgrade your plan to save another snapshot.`,
+        tone: 'warning',
+      });
+      onGoToPlans();
+      return;
+    }
     const saved = onSaveVersion({
       jobDescription: workspace.jobDescription,
       resume: workspace.resume,

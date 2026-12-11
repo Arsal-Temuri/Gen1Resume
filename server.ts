@@ -12,8 +12,17 @@ import {
   attachResponseAbortController,
   createApiRateLimitMiddleware,
   isValidPdfBase64MagicBytes,
+  jsonBodyErrorHandler,
+  validateAuditPayloadBounds,
+  validateTailorPayloadBounds,
 } from './server/security.ts';
-import { createFirebaseAuthMiddleware } from './server/auth.ts';
+import {
+  commitServerTailorUsage,
+  createFirebaseAuthMiddleware,
+  releaseInFlightTailor,
+  tryReserveInFlightTailor,
+  type AuthenticatedRequest,
+} from './server/auth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,22 +36,39 @@ async function startServer(): Promise<void> {
 
   app.set('trust proxy', 1);
   app.use(applySecurityHeaders);
-  app.use(express.json({ limit: '16mb' }));
 
-  const requireVerifiedAuthWithQuota = createFirebaseAuthMiddleware({
+  // Route-scoped JSON body limits so only PDF extraction accepts large payloads
+  const extractJsonParser = express.json({ limit: '16mb' });
+  const compactJsonParser = express.json({ limit: '512kb' });
+
+  // Tailoring consumes a monthly tailored-resume credit (server-enforced + server-metered)
+  const requireVerifiedAuthForTailor = createFirebaseAuthMiddleware({
     enforceQuota: true,
-    allowLastCreditBuffer: false,
   });
 
-  // Pass 2 audit immediately follows Pass 1 tailoring; allow +1 buffer so the final monthly credit can still be audited.
-  const requireVerifiedAuthForAudit = createFirebaseAuthMiddleware({
-    enforceQuota: true,
-    allowLastCreditBuffer: true,
+  // Profile extraction & factual auditing require verified active Firebase Auth + hourly anti-abuse caps,
+  // but do NOT consume monthly tailored-resume credits.
+  const requireVerifiedAuthActiveOnly = createFirebaseAuthMiddleware({
+    enforceQuota: false,
   });
 
-  const geminiRateLimiter = createApiRateLimitMiddleware({
-    windowMs: 5 * 60 * 1000, // 5-minute sliding window
+  const geminiBurstRateLimiter = createApiRateLimitMiddleware({
+    windowMs: 5 * 60 * 1000, // 5-minute anti-burst window
     maxRequests: 30,
+  });
+
+  const extractHourlyRateLimiter = createApiRateLimitMiddleware({
+    windowMs: 60 * 60 * 1000, // 1-hour anti-abuse window for free profile imports
+    maxRequests: 12,
+    errorMessage: (retryAfterSeconds) =>
+      `Hourly profile import limit reached. Please wait ${Math.ceil(retryAfterSeconds / 60)} minute(s) before importing another resume.`,
+  });
+
+  const auditHourlyRateLimiter = createApiRateLimitMiddleware({
+    windowMs: 60 * 60 * 1000, // 1-hour anti-abuse window for claim verification checks
+    maxRequests: 30,
+    errorMessage: (retryAfterSeconds) =>
+      `Hourly verification check limit reached. Please wait ${Math.ceil(retryAfterSeconds / 60)} minute(s) and try again.`,
   });
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -51,218 +77,255 @@ async function startServer(): Promise<void> {
 
   app.post(
     '/api/gemini/extract',
-    requireVerifiedAuthWithQuota,
-    geminiRateLimiter,
+    requireVerifiedAuthActiveOnly,
+    geminiBurstRateLimiter,
+    extractHourlyRateLimiter,
+    extractJsonParser,
     async (req: Request, res: Response) => {
-    const controller = attachResponseAbortController(res);
-    try {
-      const body = req.body as Record<string, unknown> | undefined;
-      if (!body || (body.mode !== 'text' && body.mode !== 'pdf')) {
-        res.status(400).json({ error: 'Invalid extraction mode. Expected "text" or "pdf".' });
-        return;
-      }
+      const controller = attachResponseAbortController(res);
+      try {
+        const body = req.body as Record<string, unknown> | undefined;
+        if (!body || (body.mode !== 'text' && body.mode !== 'pdf')) {
+          res.status(400).json({ error: 'Invalid extraction mode. Expected "text" or "pdf".' });
+          return;
+        }
 
-      if (body.mode === 'text') {
-        const resumeText = typeof body.resumeText === 'string' ? body.resumeText.trim() : '';
-        if (resumeText.length < 20) {
-          res.status(400).json({ error: 'Please provide at least 20 characters of resume text.' });
+        if (body.mode === 'text') {
+          const resumeText = typeof body.resumeText === 'string' ? body.resumeText.trim() : '';
+          if (resumeText.length < 20) {
+            res.status(400).json({ error: 'Please provide at least 20 characters of resume text.' });
+            return;
+          }
+          if (resumeText.length > MAX_TEXT_CHARS) {
+            res.status(400).json({ error: 'Resume text exceeds the 80,000 character limit.' });
+            return;
+          }
+          const data = await runServerExtraction({ mode: 'text', resumeText }, controller.signal);
+          if (!res.writableEnded) res.json({ data });
           return;
         }
-        if (resumeText.length > MAX_TEXT_CHARS) {
-          res.status(400).json({ error: 'Resume text exceeds the 80,000 character limit.' });
+
+        const pdfBase64 = typeof body.pdfBase64 === 'string' ? body.pdfBase64.trim() : '';
+        if (!pdfBase64) {
+          res.status(400).json({ error: 'PDF payload is empty.' });
           return;
         }
-        const data = await runServerExtraction({ mode: 'text', resumeText }, controller.signal);
+        if (pdfBase64.length > MAX_PDF_BASE64_CHARS) {
+          res.status(413).json({ error: 'PDF file exceeds the 10 MB upload limit.' });
+          return;
+        }
+        if (!isValidPdfBase64MagicBytes(pdfBase64)) {
+          res.status(400).json({
+            error: 'The uploaded file is not a valid PDF document (missing %PDF- signature).',
+          });
+          return;
+        }
+
+        const data = await runServerExtraction(
+          {
+            mode: 'pdf',
+            pdfBase64,
+            fileName: typeof body.fileName === 'string' ? body.fileName.slice(0, 200) : 'resume.pdf',
+          },
+          controller.signal
+        );
         if (!res.writableEnded) res.json({ data });
-        return;
+      } catch (err) {
+        if (res.writableEnded || res.destroyed) return;
+        const status =
+          typeof err === 'object' &&
+          err !== null &&
+          'statusCode' in err &&
+          typeof (err as { statusCode: unknown }).statusCode === 'number'
+            ? (err as { statusCode: number }).statusCode
+            : 500;
+        const message =
+          err instanceof Error ? err.message : 'Unexpected server error during resume extraction.';
+        if (status >= 500) {
+          console.error('[/api/gemini/extract] error:', err);
+        }
+        res.status(status).json({ error: message });
       }
-
-      const pdfBase64 = typeof body.pdfBase64 === 'string' ? body.pdfBase64.trim() : '';
-      if (!pdfBase64) {
-        res.status(400).json({ error: 'PDF payload is empty.' });
-        return;
-      }
-      if (pdfBase64.length > MAX_PDF_BASE64_CHARS) {
-        res.status(413).json({ error: 'PDF file exceeds the 10 MB upload limit.' });
-        return;
-      }
-      if (!isValidPdfBase64MagicBytes(pdfBase64)) {
-        res.status(400).json({
-          error: 'The uploaded file is not a valid PDF document (missing %PDF- signature).',
-        });
-        return;
-      }
-
-      const data = await runServerExtraction(
-        {
-          mode: 'pdf',
-          pdfBase64,
-          fileName: typeof body.fileName === 'string' ? body.fileName.slice(0, 200) : 'resume.pdf',
-        },
-        controller.signal
-      );
-      if (!res.writableEnded) res.json({ data });
-    } catch (err) {
-      if (res.writableEnded || res.destroyed) return;
-      const status =
-        typeof err === 'object' &&
-        err !== null &&
-        'statusCode' in err &&
-        typeof (err as { statusCode: unknown }).statusCode === 'number'
-          ? (err as { statusCode: number }).statusCode
-          : 500;
-      const message =
-        err instanceof Error ? err.message : 'Unexpected server error during resume extraction.';
-      if (status >= 500) {
-        console.error('[/api/gemini/extract] error:', err);
-      }
-      res.status(status).json({ error: message });
     }
-  });
+  );
 
   app.post(
     '/api/gemini/tailor',
-    requireVerifiedAuthWithQuota,
-    geminiRateLimiter,
+    requireVerifiedAuthForTailor,
+    geminiBurstRateLimiter,
+    compactJsonParser,
     async (req: Request, res: Response) => {
-    const controller = attachResponseAbortController(res);
-    try {
-      const body = req.body as Record<string, unknown> | undefined;
-      if (!body || typeof body.approvedProfile !== 'object' || body.approvedProfile === null) {
-        res.status(400).json({ error: 'Approved Master Profile evidence is required.' });
+      const authContext = (req as AuthenticatedRequest).authContext;
+      if (!authContext) {
+        res.status(401).json({ error: 'Authentication context missing.' });
         return;
       }
 
-      const jobDescription =
-        typeof body.jobDescription === 'string' ? body.jobDescription.trim() : '';
-      if (jobDescription.length < 30) {
-        res
-          .status(400)
-          .json({ error: 'Please supply a fuller job description (at least 30 characters).' });
-        return;
-      }
-      if (jobDescription.length > MAX_TEXT_CHARS) {
-        res.status(400).json({ error: 'Job description exceeds maximum supported length.' });
-        return;
-      }
+      const controller = attachResponseAbortController(res);
+      let reservedSlot = false;
 
-      const approvedIndex = (body.approvedProfile as { approvedFactIndex?: Record<string, unknown> })
-        .approvedFactIndex;
-      if (!approvedIndex || Object.keys(approvedIndex).length === 0) {
-        res
-          .status(400)
-          .json({ error: 'At least one approved career fact is required before tailoring.' });
-        return;
-      }
+      try {
+        const body = req.body as Record<string, unknown> | undefined;
+        const boundsCheck = validateTailorPayloadBounds(body?.approvedProfile);
+        if (!boundsCheck.ok) {
+          res.status(boundsCheck.status).json({ error: boundsCheck.error });
+          return;
+        }
 
-      const data = await runServerPass1Tailor(
-        {
-          approvedProfile: body.approvedProfile as Parameters<
-            typeof runServerPass1Tailor
-          >[0]['approvedProfile'],
-          jobDescription,
-          targetRole:
-            typeof body.targetRole === 'string' ? body.targetRole.trim().slice(0, 160) : '',
-          companyName:
-            typeof body.companyName === 'string' ? body.companyName.trim().slice(0, 160) : '',
-          focusDirective:
-            typeof body.focusDirective === 'string'
-              ? body.focusDirective.trim().slice(0, 1200)
-              : '',
-        },
-        controller.signal
-      );
-      if (!res.writableEnded) res.json({ data });
-    } catch (err) {
-      if (res.writableEnded || res.destroyed) return;
-      const status =
-        typeof err === 'object' &&
-        err !== null &&
-        'statusCode' in err &&
-        typeof (err as { statusCode: unknown }).statusCode === 'number'
-          ? (err as { statusCode: number }).statusCode
-          : 500;
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Unexpected server error during Pass 1 resume tailoring.';
-      if (status >= 500) {
-        console.error('[/api/gemini/tailor] error:', err);
+        const jobDescription =
+          typeof body?.jobDescription === 'string' ? body.jobDescription.trim() : '';
+        if (jobDescription.length < 30) {
+          res
+            .status(400)
+            .json({ error: 'Please supply a fuller job description (at least 30 characters).' });
+          return;
+        }
+        if (jobDescription.length > MAX_TEXT_CHARS) {
+          res.status(400).json({ error: 'Job description exceeds maximum supported length.' });
+          return;
+        }
+
+        const reservation = tryReserveInFlightTailor(
+          authContext.uid,
+          authContext.effectiveUsage,
+          authContext.effectiveLimit
+        );
+        if (!reservation.allowed) {
+          res.status(429).json({
+            error: `Monthly tailored resume limit reached (${authContext.effectiveUsage}/${authContext.effectiveLimit} resumes). Wait for any active tailoring job to finish or upgrade your plan.`,
+          });
+          return;
+        }
+        reservedSlot = true;
+
+        const targetRole =
+          typeof body?.targetRole === 'string' ? body.targetRole.trim().slice(0, 160) : '';
+        const companyName =
+          typeof body?.companyName === 'string' ? body.companyName.trim().slice(0, 160) : '';
+
+        const data = await runServerPass1Tailor(
+          {
+            approvedProfile: body!.approvedProfile as Parameters<
+              typeof runServerPass1Tailor
+            >[0]['approvedProfile'],
+            jobDescription,
+            targetRole,
+            companyName,
+            focusDirective:
+              typeof body?.focusDirective === 'string'
+                ? body.focusDirective.trim().slice(0, 1200)
+                : '',
+          },
+          controller.signal
+        );
+
+        // Server-side atomic metering BEFORE delivering the tailored resume so quota cannot be bypassed
+        const targetLabel =
+          [targetRole, companyName].filter(Boolean).join(' @ ') || 'Tailored Resume';
+        const usage = await commitServerTailorUsage(authContext, targetLabel);
+
+        if (!res.writableEnded) {
+          res.json({ data, usage });
+        }
+      } catch (err) {
+        if (res.writableEnded || res.destroyed) return;
+        const status =
+          typeof err === 'object' &&
+          err !== null &&
+          'statusCode' in err &&
+          typeof (err as { statusCode: unknown }).statusCode === 'number'
+            ? (err as { statusCode: number }).statusCode
+            : 500;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unexpected server error during Pass 1 resume tailoring.';
+        if (status >= 500) {
+          console.error('[/api/gemini/tailor] error:', err);
+        }
+        res.status(status).json({ error: message });
+      } finally {
+        if (reservedSlot) {
+          releaseInFlightTailor(authContext.uid);
+        }
       }
-      res.status(status).json({ error: message });
     }
-  });
+  );
 
   app.post(
     '/api/gemini/audit',
-    requireVerifiedAuthForAudit,
-    geminiRateLimiter,
+    requireVerifiedAuthActiveOnly,
+    geminiBurstRateLimiter,
+    auditHourlyRateLimiter,
+    compactJsonParser,
     async (req: Request, res: Response) => {
-    const controller = attachResponseAbortController(res);
-    try {
-      const body = req.body as Record<string, unknown> | undefined;
-      if (
-        !body ||
-        !Array.isArray(body.claims) ||
-        typeof body.approvedProfile !== 'object' ||
-        body.approvedProfile === null
-      ) {
-        res
-          .status(400)
-          .json({ error: 'Generated claims and approved profile evidence are required for auditing.' });
-        return;
-      }
+      const controller = attachResponseAbortController(res);
+      try {
+        const body = req.body as Record<string, unknown> | undefined;
+        const boundsCheck = validateAuditPayloadBounds(
+          body?.claims,
+          body?.approvedProfile,
+          body?.resumeContext
+        );
+        if (!boundsCheck.ok) {
+          res.status(boundsCheck.status).json({ error: boundsCheck.error });
+          return;
+        }
 
-      if (body.claims.length === 0) {
-        res.json({
-          data: {
-            audit_results: [],
-            overall_audit_summary: {
-              total_claims: 0,
-              verified_count: 0,
-              paraphrased_count: 0,
-              unsupported_count: 0,
+        const claims = body!.claims as Parameters<typeof runServerPass2Audit>[0]['claims'];
+        if (claims.length === 0) {
+          res.json({
+            data: {
+              audit_results: [],
+              overall_audit_summary: {
+                total_claims: 0,
+                verified_count: 0,
+                paraphrased_count: 0,
+                unsupported_count: 0,
+              },
             },
-          },
-        });
-        return;
-      }
+          });
+          return;
+        }
 
-      const data = await runServerPass2Audit(
-        {
-          claims: body.claims as Parameters<typeof runServerPass2Audit>[0]['claims'],
-          approvedProfile: body.approvedProfile as Parameters<
-            typeof runServerPass2Audit
-          >[0]['approvedProfile'],
-          resumeContext: (body.resumeContext ?? {
-            experience: [],
-            projects: [],
-            education: [],
-            skills: [],
-          }) as Parameters<typeof runServerPass2Audit>[0]['resumeContext'],
-        },
-        controller.signal
-      );
-      if (!res.writableEnded) res.json({ data });
-    } catch (err) {
-      if (res.writableEnded || res.destroyed) return;
-      const status =
-        typeof err === 'object' &&
-        err !== null &&
-        'statusCode' in err &&
-        typeof (err as { statusCode: unknown }).statusCode === 'number'
-          ? (err as { statusCode: number }).statusCode
-          : 500;
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Unexpected server error during Pass 2 factual auditing.';
-      if (status >= 500) {
-        console.error('[/api/gemini/audit] error:', err);
+        const data = await runServerPass2Audit(
+          {
+            claims,
+            approvedProfile: body!.approvedProfile as Parameters<
+              typeof runServerPass2Audit
+            >[0]['approvedProfile'],
+            resumeContext: (body!.resumeContext ?? {
+              experience: [],
+              projects: [],
+              education: [],
+              skills: [],
+            }) as Parameters<typeof runServerPass2Audit>[0]['resumeContext'],
+          },
+          controller.signal
+        );
+        if (!res.writableEnded) res.json({ data });
+      } catch (err) {
+        if (res.writableEnded || res.destroyed) return;
+        const status =
+          typeof err === 'object' &&
+          err !== null &&
+          'statusCode' in err &&
+          typeof (err as { statusCode: unknown }).statusCode === 'number'
+            ? (err as { statusCode: number }).statusCode
+            : 500;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unexpected server error during Pass 2 factual auditing.';
+        if (status >= 500) {
+          console.error('[/api/gemini/audit] error:', err);
+        }
+        res.status(status).json({ error: message });
       }
-      res.status(status).json({ error: message });
     }
-  });
+  );
+
+  app.use(jsonBodyErrorHandler);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

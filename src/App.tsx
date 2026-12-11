@@ -55,7 +55,6 @@ export function App() {
     signingIn,
     signInWithGoogle,
     signOutUser,
-    recordAiUsage,
     getEntitlements,
     clearAuthError,
   } = useAuth();
@@ -292,7 +291,6 @@ export function App() {
             onGoToStudio={() => setActivePage('studio')}
             onGoToPlans={() => setActivePage('plans')}
             entitlements={entitlements}
-            onRecordAiUsage={recordAiUsage}
             onNotify={pushToast}
           />
         )}
@@ -307,7 +305,6 @@ export function App() {
             onGoToProfile={() => setActivePage('profile')}
             onGoToPlans={() => setActivePage('plans')}
             entitlements={entitlements}
-            onRecordAiUsage={recordAiUsage}
             onNotify={pushToast}
           />
         )}

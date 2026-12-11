@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Database, FileText, Loader2, ShieldAlert, Upload, X } from 'lucide-react';
 import type { ExtractedResumeData } from '../../types/gemini';
 import type { FactSource } from '../../types/profile';
-import type { EffectiveEntitlements, UsageActionType } from '../../types/rbac';
+import type { EffectiveEntitlements } from '../../types/rbac';
 import {
   extractProfileFromPdf,
   extractProfileFromText,
@@ -17,7 +17,6 @@ export type ProfileImportMode = 'merge' | 'replace';
 export const ProfileIntakePanel: React.FC<{
   hasExistingProfile: boolean;
   entitlements: EffectiveEntitlements;
-  onRecordAiUsage: (action: UsageActionType, targetLabel: string) => Promise<void>;
   onGoToPlans: () => void;
   onExtracted: (
     data: ExtractedResumeData,
@@ -29,7 +28,6 @@ export const ProfileIntakePanel: React.FC<{
 }> = ({
   hasExistingProfile,
   entitlements,
-  onRecordAiUsage,
   onGoToPlans,
   onExtracted,
   onLoadSample,
@@ -75,8 +73,11 @@ export const ProfileIntakePanel: React.FC<{
 
   const handleExtractPdf = async () => {
     if (!selectedFile || isExtracting) return;
-    if (!entitlements.canRunAiOperations) {
-      setError(entitlements.aiBlockReason || 'AI quota reached for this billing period.');
+    if (entitlements.status === 'suspended') {
+      setError(
+        entitlements.aiBlockReason ||
+          'Your account is currently suspended. Contact an administrator to restore access.'
+      );
       return;
     }
     setError(null);
@@ -87,9 +88,6 @@ export const ProfileIntakePanel: React.FC<{
     try {
       const extracted = await extractProfileFromPdf(selectedFile, controller.signal);
       onExtracted(extracted, 'pdf_upload', effectiveImportMode);
-      void onRecordAiUsage('extract', `PDF: ${selectedFile.name}`).catch((err) => {
-        console.error('Failed to record extraction usage:', err);
-      });
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err) {
@@ -106,8 +104,11 @@ export const ProfileIntakePanel: React.FC<{
 
   const handleExtractText = async () => {
     if (isExtracting) return;
-    if (!entitlements.canRunAiOperations) {
-      setError(entitlements.aiBlockReason || 'AI quota reached for this billing period.');
+    if (entitlements.status === 'suspended') {
+      setError(
+        entitlements.aiBlockReason ||
+          'Your account is currently suspended. Contact an administrator to restore access.'
+      );
       return;
     }
     if (pastedText.trim().length < 20) {
@@ -122,9 +123,6 @@ export const ProfileIntakePanel: React.FC<{
     try {
       const extracted = await extractProfileFromText(pastedText, controller.signal);
       onExtracted(extracted, 'user_supplied_resume', effectiveImportMode);
-      void onRecordAiUsage('extract', 'Pasted Resume Text').catch((err) => {
-        console.error('Failed to record extraction usage:', err);
-      });
       setPastedText('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not extract resume text.';
@@ -215,18 +213,18 @@ export const ProfileIntakePanel: React.FC<{
       <div className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg bg-[#FAFAFA] dark:bg-[#18181B] border border-[#E4E4E7] dark:border-[#27272A] text-xs text-[#52525B] dark:text-[#A1A1AA]">
         <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#71717A]" aria-hidden="true" />
         <p>
-          Resume documents and pasted text are processed via our Firebase-authenticated Gemini backend (1 AI credit per extraction) and synced privately to your Firestore Master Profile Vault.
+          Resume documents and pasted text are processed securely on our authenticated server and saved privately to your Firestore Master Profile Vault. Profile imports do not use your monthly tailored resume allowance.
         </p>
       </div>
 
-      {!entitlements.canRunAiOperations && mode !== 'sample' && (
+      {entitlements.status === 'suspended' && mode !== 'sample' && (
         <div
           role="alert"
           className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] dark:bg-red-950/50 dark:border-red-900/70 text-xs text-[#DC2626] dark:text-red-300"
         >
           <span>{entitlements.aiBlockReason}</span>
           <Button size="sm" variant="secondary" onClick={onGoToPlans}>
-            View Plans & Quota
+            View Plans &amp; Quota
           </Button>
         </div>
       )}
@@ -242,7 +240,7 @@ export const ProfileIntakePanel: React.FC<{
               Select a PDF resume to extract
             </span>
             <span className="mt-1 text-xs text-[#71717A] dark:text-[#A1A1AA]">
-              .pdf up to 10 MB · Encoded natively in your browser and sent directly to Gemini
+              .pdf up to 10 MB · Processed securely via our authenticated server
             </span>
             <input
               ref={fileInputRef}

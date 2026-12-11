@@ -56,7 +56,7 @@ export const PlansBillingPage: React.FC<{
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Plans, Quotas & Entitlements</h1>
           <p className="mt-1 text-sm text-[#52525B] dark:text-[#A1A1AA]">
-            Track your monthly AI credit consumption, active subscription tier, and role permissions.
+            Track your monthly tailored resume allowance, active subscription tier, and role permissions.
           </p>
         </div>
         {entitlements.canAccessAdminConsole && onNavigateToAdmin && (
@@ -103,7 +103,7 @@ export const PlansBillingPage: React.FC<{
         <Card padding="md" className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
-              Monthly AI Operations ({entitlements.usagePeriodKey})
+              Monthly Tailored Resumes ({entitlements.usagePeriodKey})
             </span>
             <Zap className="w-4 h-4 text-[#52525B] dark:text-[#A1A1AA]" aria-hidden="true" />
           </div>
@@ -120,11 +120,11 @@ export const PlansBillingPage: React.FC<{
           </div>
           <ProgressBar
             percent={entitlements.quotaPercent}
-            label="Monthly AI quota usage"
+            label="Monthly tailored resume usage"
           />
           {account.monthlyQuotaOverride > 0 && (
             <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA]">
-              Custom admin quota override active ({account.monthlyQuotaOverride} ops/mo).
+              Custom admin quota override active ({account.monthlyQuotaOverride} resumes/mo).
             </p>
           )}
         </Card>
@@ -207,8 +207,8 @@ export const PlansBillingPage: React.FC<{
                     <li className="flex items-center gap-2">
                       <Check className="w-3.5 h-3.5 text-[#059669] shrink-0" aria-hidden="true" />
                       <span>
-                        <strong className="font-mono tabular-nums">{cfg.monthlyAiLimit}</strong> AI
-                        extractions, tailorings & audits / month
+                        <strong className="font-mono tabular-nums">{cfg.monthlyAiLimit}</strong>{' '}
+                        tailored resumes / month (free profile imports &amp; claim re-checks)
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
@@ -297,14 +297,13 @@ export const PlansBillingPage: React.FC<{
         </div>
       </div>
 
-      {/* Metered AI Usage History */}
+      {/* Metered Tailored Resume History */}
       <Card padding="md" className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold">Recent Metered AI Usage</h2>
+            <h2 className="text-sm font-semibold">Recent Tailored Resume Usage</h2>
             <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] mt-0.5">
-              Immutable ledger of AI extraction, tailoring, and audit credits billed to your
-              account.
+              Server-metered ledger of tailored resumes generated on your account.
             </p>
           </div>
           <span className="font-mono text-xs text-[#71717A] dark:text-[#A1A1AA] tabular-nums">
@@ -314,8 +313,8 @@ export const PlansBillingPage: React.FC<{
 
         {usageEvents.length === 0 ? (
           <div className="py-8 text-center text-xs text-[#71717A] dark:text-[#A1A1AA] border border-dashed border-[#E4E4E7] dark:border-[#27272A] rounded-lg">
-            No metered AI operations recorded yet. Extract a resume or run Tailoring Studio to see
-            usage events here.
+            No tailored resumes metered yet. Tailor a resume in Tailoring Studio to see usage events
+            here.
           </div>
         ) : (
           <div className="overflow-x-auto">

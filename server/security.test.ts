@@ -1,11 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
+  applySecurityHeaders,
   attachResponseAbortController,
+  buildContentSecurityPolicy,
   isValidPdfBase64MagicBytes,
+  jsonBodyErrorHandler,
+  MAX_AUDIT_CLAIMS,
+  MAX_TAILOR_FACTS,
   SlidingWindowRateLimiter,
+  validateAuditPayloadBounds,
+  validateTailorPayloadBounds,
 } from './security';
 
 test('isValidPdfBase64MagicBytes accepts valid %PDF- payloads and rejects non-PDF files', () => {
@@ -67,3 +74,97 @@ test('attachResponseAbortController aborts only on premature disconnect and not 
   droppedRes.emit('close');
   assert.equal(droppedCtrl.signal.aborted, true);
 });
+
+test('validateTailorPayloadBounds rejects empty or oversized approved profiles', () => {
+  assert.equal(validateTailorPayloadBounds(null).ok, false);
+  assert.equal(validateTailorPayloadBounds({ approvedFactIndex: {} }).ok, false);
+  assert.equal(
+    validateTailorPayloadBounds({ approvedFactIndex: { 'EXP-1-B1': 'Built API' } }).ok,
+    true
+  );
+
+  const tooManyFacts: Record<string, string> = {};
+  for (let i = 0; i <= MAX_TAILOR_FACTS; i += 1) {
+    tooManyFacts[`SKL-${i}`] = 'Skill';
+  }
+  const overFactLimit = validateTailorPayloadBounds({ approvedFactIndex: tooManyFacts });
+  assert.equal(overFactLimit.ok, false);
+  if (!overFactLimit.ok) assert.equal(overFactLimit.status, 413);
+});
+
+test('validateAuditPayloadBounds rejects excessive claims or oversized claim text', () => {
+  const validProfile = { approvedFactIndex: { 'EXP-1-B1': 'Built API' } };
+  assert.equal(
+    validateAuditPayloadBounds([{ bullet_id: 'B1', claim_text: 'Built API' }], validProfile, {}).ok,
+    true
+  );
+
+  const tooManyClaims = Array.from({ length: MAX_AUDIT_CLAIMS + 1 }, (_, idx) => ({
+    bullet_id: `B${idx}`,
+    claim_text: 'Claim',
+  }));
+  const overClaimCount = validateAuditPayloadBounds(tooManyClaims, validProfile, {});
+  assert.equal(overClaimCount.ok, false);
+  if (!overClaimCount.ok) assert.equal(overClaimCount.status, 413);
+
+  const hugeClaim = [{ bullet_id: 'B1', claim_text: 'x'.repeat(2_500) }];
+  const overClaimText = validateAuditPayloadBounds(hugeClaim, validProfile, {});
+  assert.equal(overClaimText.ok, false);
+  if (!overClaimText.ok) assert.equal(overClaimText.status, 413);
+});
+
+test('applySecurityHeaders sets iframe-safe CSP and sets HSTS only on HTTPS', () => {
+  const headers = new Map<string, string>();
+  const res = {
+    setHeader: (k: string, v: string) => headers.set(k.toLowerCase(), v),
+  } as unknown as Response;
+
+  const httpsReq = {
+    secure: false,
+    headers: { 'x-forwarded-proto': 'https' },
+  } as unknown as Request;
+
+  let nextCalled = false;
+  applySecurityHeaders(httpsReq, res, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, true);
+  assert.equal(headers.get('x-content-type-options'), 'nosniff');
+  assert.ok(headers.get('content-security-policy')?.includes("object-src 'none'"));
+  assert.ok(!headers.get('content-security-policy')?.includes('frame-ancestors'));
+  assert.equal(
+    headers.get('strict-transport-security'),
+    'max-age=31536000; includeSubDomains'
+  );
+
+  const prodCsp = buildContentSecurityPolicy(true);
+  assert.ok(!prodCsp.includes("'unsafe-eval'"));
+});
+
+test('jsonBodyErrorHandler converts entity.too.large to 413 JSON response', () => {
+  let statusCode = 0;
+  let body: unknown = null;
+  const res = {
+    status: (code: number) => {
+      statusCode = code;
+      return {
+        json: (payload: unknown) => {
+          body = payload;
+        },
+      };
+    },
+  } as unknown as Response;
+
+  jsonBodyErrorHandler(
+    { type: 'entity.too.large', status: 413 },
+    {} as Request,
+    res,
+    () => {
+      throw new Error('next should not be called');
+    }
+  );
+  assert.equal(statusCode, 413);
+  assert.ok(typeof (body as { error?: string })?.error === 'string');
+});
+

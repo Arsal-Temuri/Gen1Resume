@@ -8,7 +8,6 @@ import {
 import { auth, googleProvider } from '../firebase';
 import {
   bootstrapOrSyncUserAccount,
-  recordMeteredAiUsage,
   subscribePlanConfigs,
   subscribeUserAccount,
   subscribeUserUsageEvents,
@@ -18,7 +17,6 @@ import type {
   EffectiveEntitlements,
   PlanConfigRecord,
   PlanTier,
-  UsageActionType,
   UsageEventRecord,
   UserAccountRecord,
 } from '../types/rbac';
@@ -35,7 +33,6 @@ interface AuthContextValue {
   signingIn: boolean;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
-  recordAiUsage: (action: UsageActionType, targetLabel: string) => Promise<void>;
   getEntitlements: (savedVersionsCount: number) => EffectiveEntitlements;
   clearAuthError: () => void;
 }
@@ -172,14 +169,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signOut(auth);
   }, []);
 
-  const recordAiUsage = useCallback(
-    async (action: UsageActionType, targetLabel: string) => {
-      if (!account) return;
-      await recordMeteredAiUsage(account, action, targetLabel);
-    },
-    [account]
-  );
-
   const getEntitlements = useCallback(
     (savedVersionsCount: number): EffectiveEntitlements =>
       computeEntitlements(account, planConfigs, savedVersionsCount),
@@ -197,7 +186,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signingIn,
       signInWithGoogle,
       signOutUser,
-      recordAiUsage,
       getEntitlements,
       clearAuthError: () => setAuthError(null),
     }),
@@ -211,7 +199,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signingIn,
       signInWithGoogle,
       signOutUser,
-      recordAiUsage,
       getEntitlements,
     ]
   );

@@ -56,3 +56,22 @@ export function formatFriendlyAccountError(err: unknown): string {
   }
   return raw;
 }
+
+/**
+ * Sanitizes Firestore read/write errors so raw internal JSON payloads never leak into UI notices.
+ */
+export function formatFriendlyCloudError(
+  err: unknown,
+  fallback = 'Could not sync changes right now. Please try again.'
+): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  if (!raw) return fallback;
+  if (raw.trim().startsWith('{') || /firebase|firestore/i.test(raw)) {
+    if (/permission|insufficient/i.test(raw)) {
+      return 'You do not have permission to complete this action. Refresh or check your account status.';
+    }
+    return fallback;
+  }
+  return raw;
+}
+

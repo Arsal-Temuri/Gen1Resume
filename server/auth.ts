@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { NextFunction, Request, Response } from 'express';
@@ -28,11 +29,35 @@ export interface AuthenticatedUserContext {
   status: AccountStatus;
   effectiveUsage: number;
   effectiveLimit: number;
+  usagePeriodKey: string;
+  monthlyUsageCount: number;
+  monthlyQuotaOverride: number;
+  planAiLimit: number;
+  userDocUpdateTime?: string;
+  idToken: string;
 }
 
 export interface AuthenticatedRequest extends Request {
   authContext?: AuthenticatedUserContext;
 }
+
+export class QuotaExceededError extends Error {
+  statusCode = 429;
+  constructor(message: string) {
+    super(message);
+    this.name = 'QuotaExceededError';
+  }
+}
+
+export class UsageCommitError extends Error {
+  statusCode = 503;
+  constructor(message: string) {
+    super(message);
+    this.name = 'UsageCommitError';
+  }
+}
+
+const FIRESTORE_REST_TIMEOUT_MS = 8_000;
 
 const REMIX_PLACEHOLDERS = new Set([
   '',
@@ -53,6 +78,12 @@ function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   }
   cachedConfig = parsed;
   return parsed;
+}
+
+function getFirestoreDatabaseId(config: FirebaseAppletConfig): string {
+  return config.firestoreDatabaseId && !REMIX_PLACEHOLDERS.has(config.firestoreDatabaseId)
+    ? config.firestoreDatabaseId
+    : '(default)';
 }
 
 function getFirebaseAdminAuth() {
@@ -77,7 +108,9 @@ interface FirestoreRestValue {
 }
 
 interface FirestoreRestDocument {
+  name?: string;
   fields?: Record<string, FirestoreRestValue>;
+  updateTime?: string;
 }
 
 function readStringField(doc: FirestoreRestDocument, key: string): string | undefined {
@@ -102,10 +135,7 @@ async function fetchFirestoreDocumentAsUser(
   idToken: string
 ): Promise<FirestoreRestDocument | null> {
   const config = loadFirebaseAppletConfig();
-  const databaseId =
-    config.firestoreDatabaseId && !REMIX_PLACEHOLDERS.has(config.firestoreDatabaseId)
-      ? config.firestoreDatabaseId
-      : '(default)';
+  const databaseId = getFirestoreDatabaseId(config);
 
   const encodedPath = documentPath
     .split('/')
@@ -121,6 +151,7 @@ async function fetchFirestoreDocumentAsUser(
     headers: {
       Authorization: `Bearer ${idToken}`,
     },
+    signal: AbortSignal.timeout(FIRESTORE_REST_TIMEOUT_MS),
   });
 
   if (response.status === 404) {
@@ -132,18 +163,230 @@ async function fetchFirestoreDocumentAsUser(
   return (await response.json()) as FirestoreRestDocument;
 }
 
+// Per-UID in-flight tailor concurrency guard so parallel requests cannot race past remaining credits.
+const inFlightTailorByUid = new Map<string, number>();
+
+export function getInFlightTailorCount(uid: string): number {
+  return inFlightTailorByUid.get(uid) ?? 0;
+}
+
+export function tryReserveInFlightTailor(
+  uid: string,
+  effectiveUsage: number,
+  effectiveLimit: number
+): { allowed: boolean; inFlight: number } {
+  const currentInFlight = inFlightTailorByUid.get(uid) ?? 0;
+  if (effectiveUsage + currentInFlight >= effectiveLimit) {
+    return { allowed: false, inFlight: currentInFlight };
+  }
+  const nextInFlight = currentInFlight + 1;
+  inFlightTailorByUid.set(uid, nextInFlight);
+  return { allowed: true, inFlight: nextInFlight };
+}
+
+export function releaseInFlightTailor(uid: string): void {
+  const current = inFlightTailorByUid.get(uid) ?? 0;
+  if (current <= 1) {
+    inFlightTailorByUid.delete(uid);
+  } else {
+    inFlightTailorByUid.set(uid, current - 1);
+  }
+}
+
+export function buildTailorUsageCommitBody(params: {
+  projectId: string;
+  databaseId: string;
+  uid: string;
+  plan: PlanTier;
+  currentPeriodKey: string;
+  nextUsageCount: number;
+  targetLabel: string;
+  eventId: string;
+  userDocUpdateTime?: string;
+}): { writes: Record<string, unknown>[] } {
+  const baseDocPrefix = `projects/${params.projectId}/databases/${params.databaseId}/documents`;
+  const userDocName = `${baseDocPrefix}/users/${params.uid}`;
+  const eventDocName = `${baseDocPrefix}/users/${params.uid}/usageEvents/${params.eventId}`;
+
+  const sanitizedLabel = params.targetLabel.trim().slice(0, 160) || 'Tailored Resume';
+
+  const userWrite: Record<string, unknown> = {
+    update: {
+      name: userDocName,
+      fields: {
+        monthlyUsageCount: { integerValue: String(params.nextUsageCount) },
+        usagePeriodKey: { stringValue: params.currentPeriodKey },
+      },
+    },
+    updateMask: {
+      fieldPaths: ['monthlyUsageCount', 'usagePeriodKey'],
+    },
+    updateTransforms: [
+      {
+        fieldPath: 'updatedAt',
+        setToServerValue: 'REQUEST_TIME',
+      },
+    ],
+  };
+
+  if (params.userDocUpdateTime) {
+    userWrite.currentDocument = { updateTime: params.userDocUpdateTime };
+  } else {
+    userWrite.currentDocument = { exists: true };
+  }
+
+  const eventWrite: Record<string, unknown> = {
+    update: {
+      name: eventDocName,
+      fields: {
+        ownerId: { stringValue: params.uid },
+        action: { stringValue: 'tailor' },
+        planSnapshot: { stringValue: params.plan },
+        periodKey: { stringValue: params.currentPeriodKey },
+        targetLabel: { stringValue: sanitizedLabel },
+      },
+    },
+    updateTransforms: [
+      {
+        fieldPath: 'createdAt',
+        setToServerValue: 'REQUEST_TIME',
+      },
+    ],
+    currentDocument: { exists: false },
+  };
+
+  return { writes: [userWrite, eventWrite] };
+}
+
+export interface CommittedUsageSnapshot {
+  used: number;
+  limit: number;
+  periodKey: string;
+}
+
+/**
+ * Atomically increments the user's monthly tailored resume counter and writes an immutable
+ * usage event in Firestore using the caller's verified ID token (so Firestore Security Rules
+ * enforce all invariants and zero Admin IAM permissions are needed).
+ *
+ * Uses optimistic concurrency (`currentDocument.updateTime`) with one automatic re-fetch retry
+ * if a concurrent write raced the user document.
+ */
+export async function commitServerTailorUsage(
+  authContext: AuthenticatedUserContext,
+  targetLabel: string
+): Promise<CommittedUsageSnapshot> {
+  const config = loadFirebaseAppletConfig();
+  const databaseId = getFirestoreDatabaseId(config);
+  const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    config.projectId
+  )}/databases/${encodeURIComponent(databaseId)}/documents:commit`;
+
+  let plan = authContext.plan;
+  let usagePeriodKey = authContext.usagePeriodKey;
+  let monthlyUsageCount = authContext.monthlyUsageCount;
+  let effectiveLimit = authContext.effectiveLimit;
+  let userDocUpdateTime = authContext.userDocUpdateTime;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const currentPeriodKey = getCurrentUsagePeriodKey();
+    const effectiveUsage = getEffectiveMonthlyUsage(
+      { monthlyUsageCount, usagePeriodKey },
+      currentPeriodKey
+    );
+
+    if (effectiveUsage >= effectiveLimit) {
+      throw new QuotaExceededError(
+        `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`
+      );
+    }
+
+    const nextUsageCount = usagePeriodKey === currentPeriodKey ? effectiveUsage + 1 : 1;
+    const eventId = `evt_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+
+    const commitPayload = buildTailorUsageCommitBody({
+      projectId: config.projectId,
+      databaseId,
+      uid: authContext.uid,
+      plan,
+      currentPeriodKey,
+      nextUsageCount,
+      targetLabel,
+      eventId,
+      userDocUpdateTime,
+    });
+
+    const response = await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authContext.idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(commitPayload),
+      signal: AbortSignal.timeout(FIRESTORE_REST_TIMEOUT_MS),
+    });
+
+    if (response.ok) {
+      return {
+        used: nextUsageCount,
+        limit: effectiveLimit,
+        periodKey: currentPeriodKey,
+      };
+    }
+
+    // Retry once on optimistic concurrency conflict (400 FAILED_PRECONDITION / 409 ABORTED)
+    if ((response.status === 400 || response.status === 409) && attempt === 0) {
+      const freshDoc = await fetchFirestoreDocumentAsUser(
+        `users/${authContext.uid}`,
+        authContext.idToken
+      );
+      if (!freshDoc) {
+        throw new UsageCommitError('Account record could not be verified while recording usage.');
+      }
+      const rawStatus = readStringField(freshDoc, 'status');
+      if (rawStatus === 'suspended') {
+        throw new UsageCommitError(
+          'Your account is currently suspended. Contact an administrator to restore access.'
+        );
+      }
+      const rawPlan = readStringField(freshDoc, 'plan');
+      if (isValidPlanTier(rawPlan)) {
+        plan = rawPlan;
+      }
+      monthlyUsageCount = readNumberField(freshDoc, 'monthlyUsageCount') ?? 0;
+      const monthlyQuotaOverride = readNumberField(freshDoc, 'monthlyQuotaOverride') ?? 0;
+      usagePeriodKey = readStringField(freshDoc, 'usagePeriodKey') ?? currentPeriodKey;
+      userDocUpdateTime = freshDoc.updateTime;
+      effectiveLimit = getEffectiveMonthlyLimit(
+        { monthlyQuotaOverride },
+        { monthlyAiLimit: authContext.planAiLimit }
+      );
+      continue;
+    }
+
+    const errorDetail = await response.text().catch(() => '');
+    console.error('[server/auth] Usage commit failed:', response.status, errorDetail.slice(0, 300));
+    throw new UsageCommitError(
+      'Unable to record resume credit right now. Please try again in a moment.'
+    );
+  }
+
+  throw new UsageCommitError(
+    'Unable to record resume credit due to concurrent account updates. Please try again.'
+  );
+}
+
 export interface VerifyAuthOptions {
   enforceQuota?: boolean;
-  allowLastCreditBuffer?: boolean;
 }
 
 /**
  * Verifies the caller's Firebase ID token and checks their authoritative Firestore
- * account status, RBAC role, and monthly AI quota using the caller's own verified token
- * (so Firestore Security Rules apply and zero Admin IAM permissions are required).
+ * account status, RBAC role, and monthly tailored-resume quota using the caller's own
+ * verified token (so Firestore Security Rules apply and zero Admin IAM permissions are required).
  */
 export function createFirebaseAuthMiddleware(options: VerifyAuthOptions = {}) {
-  const { enforceQuota = true, allowLastCreditBuffer = false } = options;
+  const { enforceQuota = true } = options;
 
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const token = extractBearerToken(req.headers.authorization);
@@ -181,17 +424,23 @@ export function createFirebaseAuthMiddleware(options: VerifyAuthOptions = {}) {
 
     try {
       const userDoc = await fetchFirestoreDocumentAsUser(`users/${decoded.uid}`, token);
-      if (userDoc) {
-        const rawRole = readStringField(userDoc, 'role');
-        const rawPlan = readStringField(userDoc, 'plan');
-        const rawStatus = readStringField(userDoc, 'status');
-        if (isValidRole(rawRole)) role = rawRole;
-        if (isValidPlanTier(rawPlan)) plan = rawPlan;
-        if (isValidAccountStatus(rawStatus)) status = rawStatus;
-        monthlyUsageCount = readNumberField(userDoc, 'monthlyUsageCount') ?? 0;
-        monthlyQuotaOverride = readNumberField(userDoc, 'monthlyQuotaOverride') ?? 0;
-        usagePeriodKey = readStringField(userDoc, 'usagePeriodKey') ?? currentPeriodKey;
+      if (!userDoc) {
+        res.status(403).json({
+          error:
+            'Your account profile is not initialized yet. Please wait a moment or sign in again.',
+        });
+        return;
       }
+
+      const rawRole = readStringField(userDoc, 'role');
+      const rawPlan = readStringField(userDoc, 'plan');
+      const rawStatus = readStringField(userDoc, 'status');
+      if (isValidRole(rawRole)) role = rawRole;
+      if (isValidPlanTier(rawPlan)) plan = rawPlan;
+      if (isValidAccountStatus(rawStatus)) status = rawStatus;
+      monthlyUsageCount = readNumberField(userDoc, 'monthlyUsageCount') ?? 0;
+      monthlyQuotaOverride = readNumberField(userDoc, 'monthlyQuotaOverride') ?? 0;
+      usagePeriodKey = readStringField(userDoc, 'usagePeriodKey') ?? currentPeriodKey;
 
       if (status === 'suspended') {
         res.status(403).json({
@@ -219,10 +468,10 @@ export function createFirebaseAuthMiddleware(options: VerifyAuthOptions = {}) {
       );
 
       if (enforceQuota) {
-        const quotaCeiling = allowLastCreditBuffer ? effectiveLimit + 1 : effectiveLimit;
-        if (effectiveUsage >= quotaCeiling) {
+        const currentInFlight = getInFlightTailorCount(decoded.uid);
+        if (effectiveUsage + currentInFlight >= effectiveLimit) {
           res.status(429).json({
-            error: `Monthly AI quota reached (${effectiveUsage}/${effectiveLimit} operations in ${currentPeriodKey}). Upgrade your plan or contact an admin for a quota increase.`,
+            error: `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`,
           });
           return;
         }
@@ -237,6 +486,12 @@ export function createFirebaseAuthMiddleware(options: VerifyAuthOptions = {}) {
         status,
         effectiveUsage,
         effectiveLimit,
+        usagePeriodKey,
+        monthlyUsageCount,
+        monthlyQuotaOverride,
+        planAiLimit,
+        userDocUpdateTime: userDoc.updateTime,
+        idToken: token,
       };
       next();
     } catch (err) {

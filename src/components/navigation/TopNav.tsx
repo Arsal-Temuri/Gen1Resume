@@ -123,7 +123,7 @@ export const TopNav: React.FC<{
           <button
             type="button"
             onClick={() => handleSelect('plans')}
-            title={`Plan: ${entitlements.activePlan.name} · Role: ${ROLE_LABELS[account.role]} · ${entitlements.remainingQuota} AI ops remaining this month`}
+            title={`Plan: ${entitlements.activePlan.name} · Role: ${ROLE_LABELS[account.role]} · ${entitlements.remainingQuota} tailored resumes remaining this month`}
             className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#18181B] text-xs hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors cursor-pointer whitespace-nowrap"
           >
             <span className="font-medium text-[#09090B] dark:text-[#FAFAFA]">
@@ -139,7 +139,7 @@ export const TopNav: React.FC<{
                   : 'text-[#52525B] dark:text-[#A1A1AA]'
               }`}
             >
-              {entitlements.effectiveUsage}/{entitlements.effectiveLimit} AI
+              {entitlements.effectiveUsage}/{entitlements.effectiveLimit} resumes
             </span>
             {account.role !== 'member' && (
               <>
@@ -218,7 +218,7 @@ export const TopNav: React.FC<{
               </p>
               <p className="font-mono tabular-nums text-[11px]">
                 {entitlements.activePlan.name} · {ROLE_LABELS[account.role]} ·{' '}
-                {entitlements.effectiveUsage}/{entitlements.effectiveLimit} AI ·{' '}
+                {entitlements.effectiveUsage}/{entitlements.effectiveLimit} resumes ·{' '}
                 {profileStats.approvedFacts} approved facts
               </p>
             </div>

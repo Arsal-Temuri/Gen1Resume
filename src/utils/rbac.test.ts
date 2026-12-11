@@ -60,6 +60,14 @@ test('quota rollover resets effective monthly usage to 0 in a new UTC month', ()
   assert.equal(ent.remainingQuota, 3);
 });
 
+test('future usagePeriodKey never resets effective monthly usage to 0', () => {
+  const futureUser = makeUser({ monthlyUsageCount: 3, usagePeriodKey: '2099-01' });
+  assert.equal(getEffectiveMonthlyUsage(futureUser, '2026-12'), 3);
+  const ent = computeEntitlements(futureUser, DEFAULT_PLAN_CONFIGS, 0, '2026-12');
+  assert.equal(ent.canRunAiOperations, false);
+  assert.equal(ent.remainingQuota, 0);
+});
+
 test('suspended user is blocked from AI operations regardless of remaining quota', () => {
   const ent = computeEntitlements(
     makeUser({ plan: 'enterprise', status: 'suspended', monthlyUsageCount: 0 }),

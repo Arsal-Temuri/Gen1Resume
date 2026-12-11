@@ -7,17 +7,36 @@ import type {
 
 const MODEL_NAME = 'gemini-2.5-flash';
 
+let cachedAiClient: GoogleGenAI | null = null;
+let cachedApiKey: string | null = null;
+
+interface SafeHttpError extends Error {
+  statusCode?: number;
+  isSafeMessage?: boolean;
+}
+
+function createHttpError(statusCode: number, message: string, name?: string): SafeHttpError {
+  const err = new Error(message) as SafeHttpError;
+  if (name) err.name = name;
+  err.statusCode = statusCode;
+  err.isSafeMessage = true;
+  return err;
+}
+
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    const err = new Error(
+    throw createHttpError(
+      503,
       'AI service credentials are not configured. Please verify GEMINI_API_KEY in Settings > Secrets.'
-    ) as Error & { statusCode?: number };
-    err.statusCode = 503;
-    throw err;
+    );
   }
 
-  return new GoogleGenAI({
+  if (cachedAiClient && cachedApiKey === apiKey) {
+    return cachedAiClient;
+  }
+
+  cachedAiClient = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -25,6 +44,8 @@ function getAiClient(): GoogleGenAI {
       },
     },
   });
+  cachedApiKey = apiKey;
+  return cachedAiClient;
 }
 
 function isRetryableError(err: unknown): boolean {
@@ -64,10 +85,20 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
       message: 'The configured AI model is temporarily unavailable. Please retry shortly.',
     };
   }
-  if (typeof err === 'object' && err !== null && 'statusCode' in err && typeof (err as { statusCode: unknown }).statusCode === 'number') {
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'statusCode' in err &&
+    typeof (err as SafeHttpError).statusCode === 'number'
+  ) {
+    const httpErr = err as SafeHttpError;
+    const status = httpErr.statusCode ?? 502;
+    if (httpErr.isSafeMessage) {
+      return { status, message: msg };
+    }
     return {
-      status: (err as { statusCode: number }).statusCode,
-      message: msg,
+      status: status >= 400 && status < 600 ? status : 502,
+      message: 'AI processing failed due to an upstream error. Please try again.',
     };
   }
   return {
@@ -78,11 +109,8 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
 
 const SERVER_GEMINI_TIMEOUT_MS = 75_000;
 
-function createAbortError(message = 'Operation was cancelled.'): Error & { statusCode?: number } {
-  const err = new Error(message) as Error & { statusCode?: number };
-  err.name = 'AbortError';
-  err.statusCode = 499;
-  return err;
+function createAbortError(message = 'Operation was cancelled.'): SafeHttpError {
+  return createHttpError(499, message, 'AbortError');
 }
 
 async function runWithTimeoutAndAbort<T>(
@@ -107,11 +135,7 @@ async function runWithTimeoutAndAbort<T>(
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', onAbort);
-      const err = new Error('AI processing timed out. Please try again.') as Error & {
-        statusCode?: number;
-      };
-      err.statusCode = 504;
-      reject(err);
+      reject(createHttpError(504, 'AI processing timed out. Please try again.'));
     }, timeoutMs);
 
     signal?.addEventListener('abort', onAbort, { once: true });
@@ -175,20 +199,12 @@ async function withRetry<T>(
 
 function parseJsonResponse(text: string | undefined): unknown {
   if (!text || !text.trim()) {
-    const err = new Error('The AI model returned an empty response. Please retry.') as Error & {
-      statusCode?: number;
-    };
-    err.statusCode = 502;
-    throw err;
+    throw createHttpError(502, 'The AI model returned an empty response. Please retry.');
   }
   try {
     return JSON.parse(text.trim());
   } catch {
-    const err = new Error('The AI model returned malformed structured output. Please retry.') as Error & {
-      statusCode?: number;
-    };
-    err.statusCode = 502;
-    throw err;
+    throw createHttpError(502, 'The AI model returned malformed structured output. Please retry.');
   }
 }
 
