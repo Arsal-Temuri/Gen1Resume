@@ -43,6 +43,7 @@ import {
   type TailoringProgressEvent,
 } from '../services/tailoringService';
 import { measureOnePageResumeFit } from '../utils/pdfResumeGenerator';
+import { PAID_PLANS_AVAILABLE } from '../utils/rbac';
 import {
   createUndoHistory,
   pushHistorySnapshot,
@@ -338,7 +339,9 @@ export const TailoringStudio: React.FC<{
         snapshotFacts = saved.profileSnapshot;
       } else {
         onNotify('Saved version limit reached', {
-          description: `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version or upgrade to save this snapshot.`,
+          description: PAID_PLANS_AVAILABLE
+            ? `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version or upgrade to save this snapshot.`
+            : `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version to save this snapshot.`,
           tone: 'warning',
         });
       }
@@ -709,10 +712,12 @@ export const TailoringStudio: React.FC<{
     }
     if (!entitlements.canSaveMoreVersions) {
       onNotify('Saved version limit reached', {
-        description: `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version or upgrade your plan to save another snapshot.`,
+        description: PAID_PLANS_AVAILABLE
+          ? `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version or upgrade your plan to save another snapshot.`
+          : `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version to save another snapshot.`,
         tone: 'warning',
       });
-      onGoToPlans();
+      if (PAID_PLANS_AVAILABLE) onGoToPlans();
       return;
     }
     const saved = onSaveVersion({
@@ -771,11 +776,18 @@ export const TailoringStudio: React.FC<{
   const requestExport = (action: ExportActionType) => {
     if (!workspace.resume) return;
     if (action === 'word' && !entitlements.canExportDocx) {
-      onNotify('Word (.docx) export requires Pro or Enterprise', {
-        description: `Your ${entitlements.activePlan.name} plan includes 1-page PDF and plain-text export. Visit Plans to unlock editable .docx export.`,
-        tone: 'warning',
-      });
-      onGoToPlans();
+      onNotify(
+        PAID_PLANS_AVAILABLE
+          ? 'Word (.docx) export requires Pro or Enterprise'
+          : 'Word (.docx) export is coming soon',
+        {
+          description: PAID_PLANS_AVAILABLE
+            ? `Your ${entitlements.activePlan.name} plan includes 1-page PDF and plain-text export. Visit Plans to unlock editable .docx export.`
+            : `Pro and Enterprise plans are not available yet. Your ${entitlements.activePlan.name} plan includes 1-page PDF and plain-text export.`,
+          tone: 'warning',
+        }
+      );
+      if (PAID_PLANS_AVAILABLE) onGoToPlans();
       return;
     }
     const safety = evaluateExportSafety(
@@ -834,7 +846,9 @@ export const TailoringStudio: React.FC<{
             title={
               entitlements.canExportDocx
                 ? 'Download a clean ATS-safe Microsoft Word (.docx) document'
-                : 'Pro feature — click to view Plans & unlock editable .docx export'
+                : PAID_PLANS_AVAILABLE
+                  ? 'Pro feature — click to view Plans & unlock editable .docx export'
+                  : 'Included in Pro & Enterprise (coming soon)'
             }
           >
             {entitlements.canExportDocx ? (

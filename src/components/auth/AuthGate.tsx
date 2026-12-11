@@ -13,7 +13,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import heroDarkDesk from '../../assets/images/hero_editorial_desk_1796293960154.jpg';
 import heroLightAtelier from '../../assets/images/hero_light_atelier_1796293962954.jpg';
-import { DEFAULT_PLAN_CONFIGS, PLAN_TIER_ORDER } from '../../utils/rbac';
+import { DEFAULT_PLAN_CONFIGS, PAID_PLANS_AVAILABLE, PLAN_TIER_ORDER } from '../../utils/rbac';
 import { SiteFooter } from '../shared/SiteFooter';
 
 type RolePresetId = 'marketing' | 'operations' | 'customer';
@@ -941,7 +941,9 @@ export const AuthGate: React.FC<{
               <div className="space-y-2.5 max-w-xl">
                 <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Pricing</p>
                 <h2 className="font-display text-3xl sm:text-[40px] font-semibold tracking-[-0.035em] leading-[1.06] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
-                  Start free. Upgrade only when you need more.
+                  {PAID_PLANS_AVAILABLE
+                    ? 'Start free. Upgrade only when you need more.'
+                    : 'Start free on Starter. More plans coming soon.'}
                 </h2>
               </div>
 
@@ -962,6 +964,7 @@ export const AuthGate: React.FC<{
             <div className="rounded-2xl border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#111113] grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-black/[0.08] dark:divide-white/[0.08]">
               {PLAN_TIER_ORDER.map((planId) => {
                 const plan = DEFAULT_PLAN_CONFIGS[planId];
+                const isPaidLocked = !PAID_PLANS_AVAILABLE && planId !== 'free';
                 return (
                   <div key={plan.planId} className="p-6 sm:p-8 flex flex-col justify-between gap-5">
                     <div className="space-y-3">
@@ -983,6 +986,17 @@ export const AuthGate: React.FC<{
                         {PLAN_DESCRIPTIONS[plan.planId] ?? plan.tagline}
                       </p>
                     </div>
+                    {!PAID_PLANS_AVAILABLE && (
+                      <p
+                        className={`text-xs font-medium pt-3 border-t border-black/[0.06] dark:border-white/[0.08] ${
+                          isPaidLocked
+                            ? 'text-[#71717A] dark:text-[#A1A1AA]'
+                            : 'text-[#047857] dark:text-emerald-400'
+                        }`}
+                      >
+                        {isPaidLocked ? 'Coming soon' : 'Available now'}
+                      </p>
+                    )}
                   </div>
                 );
               })}

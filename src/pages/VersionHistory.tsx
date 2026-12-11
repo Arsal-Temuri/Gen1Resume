@@ -26,6 +26,7 @@ import {
   parseAndValidateBackupJson,
 } from '../services/storageService';
 import { formatDateTime } from '../utils/textUtils';
+import { PAID_PLANS_AVAILABLE } from '../utils/rbac';
 import { VersionDiffModal } from '../components/history/VersionDiffModal';
 import { ConfirmDialog, Modal } from '../components/shared/Modal';
 import {
@@ -175,11 +176,18 @@ export const VersionHistoryPage: React.FC<{
 
   const openDiffForVersion = (targetVersion: VersionSnapshot) => {
     if (!entitlements.canCompareVersions) {
-      onNotify('Version comparison requires Pro or Enterprise', {
-        description: `Upgrade from ${entitlements.activePlan.name} to compare resume snapshots side by side.`,
-        tone: 'warning',
-      });
-      onGoToPlans();
+      onNotify(
+        PAID_PLANS_AVAILABLE
+          ? 'Version comparison requires Pro or Enterprise'
+          : 'Version comparison is coming soon',
+        {
+          description: PAID_PLANS_AVAILABLE
+            ? `Upgrade from ${entitlements.activePlan.name} to compare resume snapshots side by side.`
+            : 'Pro and Enterprise plans are not available yet. All accounts are currently on the Starter plan.',
+          tone: 'warning',
+        }
+      );
+      if (PAID_PLANS_AVAILABLE) onGoToPlans();
       return;
     }
     const other = versions.find((v) => v.versionId !== targetVersion.versionId) ?? null;
@@ -264,11 +272,18 @@ export const VersionHistoryPage: React.FC<{
               variant={entitlements.canCompareVersions ? 'primary' : 'secondary'}
               onClick={() => {
                 if (!entitlements.canCompareVersions) {
-                  onNotify('Version comparison requires Pro or Enterprise', {
-                    description: 'Visit Plans to unlock side-by-side version comparison.',
-                    tone: 'warning',
-                  });
-                  onGoToPlans();
+                  onNotify(
+                    PAID_PLANS_AVAILABLE
+                      ? 'Version comparison requires Pro or Enterprise'
+                      : 'Version comparison is coming soon',
+                    {
+                      description: PAID_PLANS_AVAILABLE
+                        ? 'Visit Plans to unlock side-by-side version comparison.'
+                        : 'Pro and Enterprise plans are not available yet. All accounts are currently on the Starter plan.',
+                      tone: 'warning',
+                    }
+                  );
+                  if (PAID_PLANS_AVAILABLE) onGoToPlans();
                   return;
                 }
                 setDiffModalState({
@@ -468,10 +483,12 @@ export const VersionHistoryPage: React.FC<{
                       onClick={() => {
                         if (!entitlements.canSaveMoreVersions) {
                           onNotify('Saved version limit reached', {
-                            description: `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} saved versions. Delete an older version or upgrade your plan to duplicate this snapshot.`,
+                            description: PAID_PLANS_AVAILABLE
+                              ? `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} saved versions. Delete an older version or upgrade your plan to duplicate this snapshot.`
+                              : `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} saved versions. Delete an older version to duplicate this snapshot.`,
                             tone: 'warning',
                           });
-                          onGoToPlans();
+                          if (PAID_PLANS_AVAILABLE) onGoToPlans();
                           return;
                         }
                         const copy = onDuplicateVersion(ver.versionId);

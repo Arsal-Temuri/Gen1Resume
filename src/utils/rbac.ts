@@ -9,6 +9,14 @@ import type {
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'arsal.temuri@gmail.com';
 
+/**
+ * Global launch switch for paid tiers (Pro & Enterprise).
+ * While false, Pro and Enterprise are displayed on the website as Coming Soon
+ * and all non-admin users are strictly kept on the Starter (free) plan.
+ * Set to true when ready to open Pro and Enterprise access.
+ */
+export const PAID_PLANS_AVAILABLE = false;
+
 export const PLAN_TIER_ORDER: readonly PlanTier[] = ['free', 'pro', 'enterprise'] as const;
 
 export const ROLE_LABELS: Record<UserRole, string> = {
@@ -107,10 +115,14 @@ export function computeEntitlements(
   account: UserAccountRecord | null,
   planConfigs: Record<PlanTier, PlanConfigRecord>,
   savedVersionsCount: number,
-  currentPeriodKey: string = getCurrentUsagePeriodKey()
+  currentPeriodKey: string = getCurrentUsagePeriodKey(),
+  paidPlansAvailable: boolean = PAID_PLANS_AVAILABLE
 ): EffectiveEntitlements {
   const role: UserRole = account?.role ?? 'member';
-  const plan: PlanTier = account?.plan ?? 'free';
+  const isAdmin = role === 'admin';
+  const isAnalyst = role === 'analyst';
+  const rawPlan: PlanTier = account?.plan ?? 'free';
+  const plan: PlanTier = !paidPlansAvailable && !isAdmin ? 'free' : rawPlan;
   const status: AccountStatus = account?.status ?? 'active';
   const activePlan = planConfigs[plan] ?? DEFAULT_PLAN_CONFIGS[plan];
 
@@ -121,9 +133,6 @@ export function computeEntitlements(
   const remainingQuota = Math.max(0, effectiveLimit - effectiveUsage);
   const quotaPercent = Math.min(100, Math.round((effectiveUsage / Math.max(1, effectiveLimit)) * 100));
 
-  const isAdmin = role === 'admin';
-  const isAnalyst = role === 'analyst';
-
   let aiBlockReason: string | null = null;
   if (!account) {
     aiBlockReason = 'Sign in with Google to run AI extraction, tailoring, and verification.';
@@ -131,7 +140,9 @@ export function computeEntitlements(
     aiBlockReason =
       'Your account is currently suspended. Contact an administrator to restore access.';
   } else if (remainingQuota <= 0) {
-    aiBlockReason = `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`;
+    aiBlockReason = paidPlansAvailable
+      ? `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`
+      : `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Your Starter allowance resets next month.`;
   }
 
   return {

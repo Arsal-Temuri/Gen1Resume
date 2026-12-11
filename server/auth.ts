@@ -12,6 +12,7 @@ import {
   isValidAccountStatus,
   isValidPlanTier,
   isValidRole,
+  PAID_PLANS_AVAILABLE,
 } from '../src/utils/rbac.ts';
 import type { AccountStatus, PlanTier, UserRole } from '../src/types/rbac.ts';
 
@@ -297,7 +298,9 @@ export async function commitServerTailorUsage(
 
     if (effectiveUsage >= effectiveLimit) {
       throw new QuotaExceededError(
-        `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`
+        PAID_PLANS_AVAILABLE
+          ? `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`
+          : `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Your Starter allowance resets next month.`
       );
     }
 
@@ -449,8 +452,9 @@ export function createFirebaseAuthMiddleware(options: VerifyAuthOptions = {}) {
         return;
       }
 
-      let planAiLimit = DEFAULT_PLAN_CONFIGS[plan].monthlyAiLimit;
-      const planDoc = await fetchFirestoreDocumentAsUser(`planConfigs/${plan}`, token);
+      const effectivePlan: PlanTier = !PAID_PLANS_AVAILABLE && role !== 'admin' ? 'free' : plan;
+      let planAiLimit = DEFAULT_PLAN_CONFIGS[effectivePlan].monthlyAiLimit;
+      const planDoc = await fetchFirestoreDocumentAsUser(`planConfigs/${effectivePlan}`, token);
       if (planDoc) {
         const configuredLimit = readNumberField(planDoc, 'monthlyAiLimit');
         if (typeof configuredLimit === 'number' && configuredLimit >= 1) {
@@ -471,7 +475,9 @@ export function createFirebaseAuthMiddleware(options: VerifyAuthOptions = {}) {
         const currentInFlight = getInFlightTailorCount(decoded.uid);
         if (effectiveUsage + currentInFlight >= effectiveLimit) {
           res.status(429).json({
-            error: `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`,
+            error: PAID_PLANS_AVAILABLE
+              ? `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Upgrade your plan to tailor more resumes.`
+              : `Monthly tailored resume limit reached (${effectiveUsage}/${effectiveLimit} resumes in ${currentPeriodKey}). Your Starter allowance resets next month.`,
           });
           return;
         }

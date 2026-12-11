@@ -38,13 +38,32 @@ test('free member entitlements restrict docx export, compare, and admin console'
   assert.equal(ent.canManageUserRoles, false);
 });
 
-test('pro member unlocks docx export, version comparison, and 40 monthly resumes', () => {
+test('non-admin users stay locked to Starter plan while paid plans are unavailable', () => {
+  const ent = computeEntitlements(
+    makeUser({ plan: 'pro', monthlyUsageCount: 1 }),
+    DEFAULT_PLAN_CONFIGS,
+    2,
+    '2026-12',
+    false
+  );
+  assert.equal(ent.plan, 'free');
+  assert.equal(ent.activePlan.name, 'Starter');
+  assert.equal(ent.effectiveLimit, 3);
+  assert.equal(ent.remainingQuota, 2);
+  assert.equal(ent.canExportDocx, false);
+  assert.equal(ent.canCompareVersions, false);
+  assert.equal(ent.canUsePriorityTailoring, false);
+});
+
+test('pro member unlocks docx export, version comparison, and 40 monthly resumes when paid plans are enabled', () => {
   const ent = computeEntitlements(
     makeUser({ plan: 'pro', monthlyUsageCount: 10 }),
     DEFAULT_PLAN_CONFIGS,
     12,
-    '2026-12'
+    '2026-12',
+    true
   );
+  assert.equal(ent.plan, 'pro');
   assert.equal(ent.effectiveLimit, 40);
   assert.equal(ent.remainingQuota, 30);
   assert.equal(ent.canExportDocx, true);

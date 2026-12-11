@@ -14,7 +14,7 @@ import type {
   UsageEventRecord,
   UserAccountRecord,
 } from '../types/rbac';
-import { PLAN_LABELS, PLAN_TIER_ORDER, ROLE_LABELS } from '../utils/rbac';
+import { PAID_PLANS_AVAILABLE, PLAN_LABELS, PLAN_TIER_ORDER, ROLE_LABELS } from '../utils/rbac';
 import { Button, Card, ProgressBar } from '../components/shared/ui';
 
 function formatEventDate(iso: string): string {
@@ -160,9 +160,9 @@ export const PlansBillingPage: React.FC<{
           <div>
             <h2 className="text-base font-semibold tracking-tight">Subscription Tiers</h2>
             <p className="text-xs text-[#52525B] dark:text-[#A1A1AA]">
-              Live entitlements configured in Firestore. Self-serve billing checkout can connect
-              directly to these plan definitions; Admins can assign tiers immediately in the Admin
-              Console.
+              {PAID_PLANS_AVAILABLE
+                ? 'Compare monthly tailored resume allowances and workspace features across plans.'
+                : 'All accounts are currently on the Starter plan. Pro and Enterprise plans are listed below and will be available soon.'}
             </p>
           </div>
         </div>
@@ -170,7 +170,8 @@ export const PlansBillingPage: React.FC<{
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {PLAN_TIER_ORDER.map((planId) => {
             const cfg = planConfigs[planId];
-            const isCurrent = account.plan === planId;
+            const isCurrent = entitlements.plan === planId;
+            const isLockedForLaunch = !PAID_PLANS_AVAILABLE && planId !== 'free';
             return (
               <Card
                 key={planId}
@@ -189,11 +190,15 @@ export const PlansBillingPage: React.FC<{
                         {cfg.tagline}
                       </p>
                     </div>
-                    {isCurrent && (
+                    {isCurrent ? (
                       <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#09090B] text-white dark:bg-[#FAFAFA] dark:text-[#09090B] shrink-0">
                         Current
                       </span>
-                    )}
+                    ) : isLockedForLaunch ? (
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#E4E4E7] dark:border-[#27272A] text-[#71717A] dark:text-[#A1A1AA] shrink-0">
+                        Coming Soon
+                      </span>
+                    ) : null}
                   </div>
 
                   <div className="flex items-baseline gap-1">
@@ -274,7 +279,12 @@ export const PlansBillingPage: React.FC<{
                 <div className="pt-2">
                   {isCurrent ? (
                     <Button variant="secondary" size="sm" disabled className="w-full">
-                      Active Subscription
+                      Active Plan
+                    </Button>
+                  ) : isLockedForLaunch ? (
+                    <Button variant="secondary" size="sm" disabled className="w-full">
+                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                      Coming Soon
                     </Button>
                   ) : entitlements.canAccessAdminConsole && onNavigateToAdmin ? (
                     <Button
@@ -287,7 +297,8 @@ export const PlansBillingPage: React.FC<{
                     </Button>
                   ) : (
                     <Button variant="secondary" size="sm" disabled className="w-full">
-                      Upgrade via Admin / Billing Portal
+                      <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                      Coming Soon
                     </Button>
                   )}
                 </div>
