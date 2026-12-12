@@ -620,7 +620,16 @@ export function renderSeoHtmlDocument(params: {
   }
 
   if (prerenderHtml) {
-    html = html.replace('<div id="root"></div>', `<div id="root">${prerenderHtml}</div>`);
+    const noscriptPattern = /<!-- SEO_NOSCRIPT_START -->[\s\S]*?<!-- SEO_NOSCRIPT_END -->/;
+    const wrapped = `<noscript>${prerenderHtml}</noscript>`;
+    if (noscriptPattern.test(html)) {
+      html = html.replace(
+        noscriptPattern,
+        `<!-- SEO_NOSCRIPT_START -->\n    ${wrapped}\n    <!-- SEO_NOSCRIPT_END -->`
+      );
+    } else {
+      html = html.replace('<div id="root"></div>', `<div id="root"></div>\n    ${wrapped}`);
+    }
   }
 
   return {

@@ -6,7 +6,7 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import { auth, authPersistenceReady, googleProvider } from '../firebase';
 import {
   bootstrapOrSyncUserAccount,
   subscribePlanConfigs,
@@ -25,15 +25,68 @@ import type {
 import { computeEntitlements, DEFAULT_PLAN_CONFIGS } from '../utils/rbac';
 import { formatFriendlyAccountError, formatFriendlyAuthError } from '../utils/authErrors';
 
+const SESSION_HINT_KEY = 'gen1resume:v1:session_hint';
+const ACCOUNT_CACHE_KEY = 'gen1resume:v1:account_cache';
+
+function readSessionHint(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionHint(signedIn: boolean): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (signedIn) {
+      window.localStorage.setItem(SESSION_HINT_KEY, '1');
+    } else {
+      window.localStorage.removeItem(SESSION_HINT_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+function readCachedAccount(uid: string): UserAccountRecord | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.sessionStorage.getItem(ACCOUNT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserAccountRecord;
+    if (parsed && typeof parsed === 'object' && parsed.uid === uid && typeof parsed.email === 'string') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAccount(record: UserAccountRecord | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (record) {
+      window.sessionStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify(record));
+    } else {
+      window.sessionStorage.removeItem(ACCOUNT_CACHE_KEY);
+    }
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+}
+
 interface AuthContextValue {
   firebaseUser: User | null;
   account: UserAccountRecord | null;
   planConfigs: Record<PlanTier, PlanConfigRecord>;
   usageEvents: UsageEventRecord[];
   authLoading: boolean;
+  hasSessionHint: boolean;
   authError: string | null;
   signingIn: boolean;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   updateAccountProfile: (patch: { displayName: string }) => Promise<void>;
   getEntitlements: (savedVersionsCount: number) => EffectiveEntitlements;
@@ -50,6 +103,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [usageEvents, setUsageEvents] = useState<UsageEventRecord[]>([]);
   const [authLoading, setAuthLoading] = useState(true);
+  const [hasSessionHint, setHasSessionHint] = useState<boolean>(() => readSessionHint());
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -67,7 +121,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubAccount: (() => void) | null = null;
     let unsubPlans: (() => void) | null = null;
     let unsubUsage: (() => void) | null = null;
+    let unsubAuth: (() => void) | null = null;
     let cancelled = false;
+    let latestRunId = 0;
 
     const cleanupSubscriptions = () => {
       unsubAccount?.();
@@ -78,90 +134,129 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubUsage = null;
     };
 
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      cleanupSubscriptions();
-      setFirebaseUser(user);
-
-      if (!user) {
-        setAccount(null);
-        setUsageEvents([]);
-        setPlanConfigs(DEFAULT_PLAN_CONFIGS);
-        setAuthLoading(false);
-        return;
-      }
-
-      if (!user.emailVerified) {
-        setAuthError('Your Google account email must be verified before accessing Gen1Resume.');
-        setAccount(null);
-        setAuthLoading(false);
-        return;
-      }
-
-      setAuthLoading(true);
-      setAuthError(null);
-
-      try {
-        const bootstrapped = await bootstrapOrSyncUserAccount(user);
-        if (cancelled) return;
-        setAccount(bootstrapped);
-
-        unsubAccount = subscribeUserAccount(
-          user.uid,
-          (nextAccount) => {
-            if (!cancelled) setAccount(nextAccount);
-          },
-          (err) => {
-            console.warn('Account subscription error:', err);
-            if (!cancelled) setAuthError(formatFriendlyAccountError(err));
+    const attachLiveSubscriptions = (uid: string, runId: number) => {
+      if (cancelled || runId !== latestRunId) return;
+      unsubAccount = subscribeUserAccount(
+        uid,
+        (nextAccount) => {
+          if (cancelled || runId !== latestRunId) return;
+          setAccount(nextAccount);
+          writeCachedAccount(nextAccount);
+          setAuthError(null);
+          setAuthLoading(false);
+        },
+        (err) => {
+          console.warn('Account subscription error:', err);
+          if (!cancelled && runId === latestRunId) {
+            setAuthError(formatFriendlyAccountError(err));
           }
-        );
-
-        unsubPlans = subscribePlanConfigs(
-          (nextPlans) => {
-            if (!cancelled) setPlanConfigs(nextPlans);
-          },
-          (err) => {
-            console.error('Plan config subscription warning:', err);
-          }
-        );
-
-        unsubUsage = subscribeUserUsageEvents(
-          user.uid,
-          (nextEvents) => {
-            if (!cancelled) setUsageEvents(nextEvents);
-          },
-          (err) => {
-            console.error('Usage event subscription warning:', err);
-          }
-        );
-      } catch (err) {
-        console.warn('Account initialization error:', err);
-        if (!cancelled) {
-          setAuthError(formatFriendlyAccountError(err));
         }
-      } finally {
-        if (!cancelled) setAuthLoading(false);
-      }
+      );
+
+      unsubPlans = subscribePlanConfigs(
+        (nextPlans) => {
+          if (!cancelled && runId === latestRunId) setPlanConfigs(nextPlans);
+        },
+        (err) => {
+          console.error('Plan config subscription warning:', err);
+        }
+      );
+
+      unsubUsage = subscribeUserUsageEvents(
+        uid,
+        (nextEvents) => {
+          if (!cancelled && runId === latestRunId) setUsageEvents(nextEvents);
+        },
+        (err) => {
+          console.error('Usage event subscription warning:', err);
+        }
+      );
+    };
+
+    void authPersistenceReady.finally(() => {
+      if (cancelled) return;
+
+      unsubAuth = onAuthStateChanged(auth, async (user) => {
+        const runId = ++latestRunId;
+        cleanupSubscriptions();
+        setFirebaseUser(user);
+
+        if (!user) {
+          setAccount(null);
+          setUsageEvents([]);
+          setPlanConfigs(DEFAULT_PLAN_CONFIGS);
+          writeSessionHint(false);
+          writeCachedAccount(null);
+          setHasSessionHint(false);
+          setAuthLoading(false);
+          return;
+        }
+
+        if (!user.emailVerified) {
+          setAuthError('Your Google account email must be verified before accessing Gen1Resume.');
+          setAccount(null);
+          writeSessionHint(false);
+          writeCachedAccount(null);
+          setHasSessionHint(false);
+          setAuthLoading(false);
+          return;
+        }
+
+        writeSessionHint(true);
+        setHasSessionHint(true);
+        setAuthError(null);
+
+        // Immediately hydrate from same-tab cache when refreshing so UI never drops to logged-out screen
+        const cached = readCachedAccount(user.uid);
+        if (cached) {
+          setAccount(cached);
+          setAuthLoading(false);
+        } else {
+          setAuthLoading(true);
+        }
+
+        try {
+          const bootstrapped = await bootstrapOrSyncUserAccount(user);
+          if (cancelled || runId !== latestRunId) return;
+          setAccount(bootstrapped);
+          writeCachedAccount(bootstrapped);
+          attachLiveSubscriptions(user.uid, runId);
+        } catch (err) {
+          console.warn('Account initialization error:', err);
+          if (!cancelled && runId === latestRunId) {
+            // Still attach live listeners so transient Firestore hiccups auto-recover without logging user out
+            attachLiveSubscriptions(user.uid, runId);
+            if (!cached) {
+              setAuthError(formatFriendlyAccountError(err));
+            }
+          }
+        } finally {
+          if (!cancelled && runId === latestRunId) setAuthLoading(false);
+        }
+      });
     });
 
     return () => {
       cancelled = true;
       cleanupSubscriptions();
-      unsubAuth();
+      unsubAuth?.();
     };
   }, []);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setSigningIn(true);
     setAuthError(null);
     try {
+      await authPersistenceReady;
       await signInWithPopup(auth, googleProvider);
+      return true;
     } catch (err) {
       const friendlyMessage = formatFriendlyAuthError(err);
       if (friendlyMessage) {
         console.warn('Google sign-in error:', err);
       }
       setAuthError(friendlyMessage);
+      return false;
     } finally {
       setSigningIn(false);
     }
@@ -169,6 +264,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOutUser = useCallback(async () => {
     setAuthError(null);
+    writeSessionHint(false);
+    writeCachedAccount(null);
+    setHasSessionHint(false);
     await signOut(auth);
   }, []);
 
@@ -192,7 +290,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Non-fatal if Auth profile sync is throttled; Firestore is the source of truth
         }
       }
-      setAccount((prev) => (prev ? { ...prev, displayName: nextName } : prev));
+      setAccount((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, displayName: nextName };
+        writeCachedAccount(updated);
+        return updated;
+      });
     },
     [account]
   );
@@ -210,6 +313,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       planConfigs,
       usageEvents,
       authLoading,
+      hasSessionHint,
       authError,
       signingIn,
       signInWithGoogle,
@@ -224,6 +328,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       planConfigs,
       usageEvents,
       authLoading,
+      hasSessionHint,
       authError,
       signingIn,
       signInWithGoogle,

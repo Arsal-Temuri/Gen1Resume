@@ -1,5 +1,5 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Ban, CloudUpload, Loader2 } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Ban, CloudUpload, Loader2, LogOut, RefreshCw } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AuthGate } from './components/auth/AuthGate';
 import { TopNav, type AppPage } from './components/navigation/TopNav';
@@ -80,11 +80,49 @@ function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+const ACTIVE_PAGE_STORAGE_KEY = 'gen1resume:v1:active_page';
+const VALID_APP_PAGES: ReadonlySet<AppPage> = new Set([
+  'dashboard',
+  'profile',
+  'studio',
+  'history',
+  'plans',
+  'account',
+  'settings',
+  'admin',
+]);
+
+function readStoredActivePage(): AppPage {
+  try {
+    if (typeof window === 'undefined') return 'dashboard';
+    const stored = window.sessionStorage.getItem(ACTIVE_PAGE_STORAGE_KEY) as AppPage | null;
+    if (stored && VALID_APP_PAGES.has(stored)) {
+      return stored;
+    }
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+  return 'dashboard';
+}
+
+function writeStoredActivePage(page: AppPage | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (page) {
+      window.sessionStorage.setItem(ACTIVE_PAGE_STORAGE_KEY, page);
+    } else {
+      window.sessionStorage.removeItem(ACTIVE_PAGE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore sessionStorage restrictions
+  }
+}
+
 export function App() {
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? normalizePathname(window.location.pathname) : '/'
   );
-  const [activePage, setActivePage] = useState<AppPage>('dashboard');
+  const [activePage, setActivePage] = useState<AppPage>(() => readStoredActivePage());
   const {
     theme,
     settings,
@@ -102,6 +140,7 @@ export function App() {
     planConfigs,
     usageEvents,
     authLoading,
+    hasSessionHint,
     authError,
     signingIn,
     signInWithGoogle,
@@ -114,6 +153,7 @@ export function App() {
   const isSignedIn = Boolean(firebaseUser && account);
   const isSuspended = account?.status === 'suspended';
   const activeUid = account?.uid ?? null;
+  const prevUidRef = useRef<string | null>(null);
 
   const masterProfile = useMasterProfile(activeUid, isSuspended);
   const versionHistory = useVersionHistory(activeUid, isSuspended);
@@ -130,6 +170,16 @@ export function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // Keep signed-in sessions anchored on /app so browser refreshes always restore the workspace cleanly
+  useEffect(() => {
+    if (isSignedIn && pathname === '/') {
+      if (typeof window !== 'undefined' && normalizePathname(window.location.pathname) === '/') {
+        window.history.replaceState({}, '', '/app');
+      }
+      setPathname('/app');
+    }
+  }, [isSignedIn, pathname]);
 
   // Keep document <title>, meta description, canonical, and OG tags in sync on SPA transitions
   useEffect(() => {
@@ -148,19 +198,34 @@ export function App() {
   }, []);
 
   const handleSignIn = useCallback(async () => {
-    await signInWithGoogle();
-    if (typeof window !== 'undefined') {
-      const currentKind = resolveRouteKind(window.location.pathname);
-      if (currentKind !== 'home' && currentKind !== 'app') {
-        navigatePath('/app');
-      }
-    }
+    const succeeded = await signInWithGoogle();
+    if (!succeeded) return;
+    navigatePath('/app');
   }, [navigatePath, signInWithGoogle]);
 
-  // Reset active studio workspace whenever signed-in user changes
-  useEffect(() => {
-    setWorkspace(createEmptyWorkspace(settings.defaultFocusDirective ?? ''));
+  const handleSignOut = useCallback(async () => {
+    writeStoredActivePage(null);
     setActivePage('dashboard');
+    await signOutUser();
+    navigatePath('/');
+  }, [navigatePath, signOutUser]);
+
+  // Persist active workspace tab in sessionStorage so refreshes keep the user's current view
+  useEffect(() => {
+    if (isSignedIn) {
+      writeStoredActivePage(activePage);
+    }
+  }, [activePage, isSignedIn]);
+
+  // Reset workspace only when switching accounts or signing out (not during initial reload hydration)
+  useEffect(() => {
+    const prevUid = prevUidRef.current;
+    if (prevUid && prevUid !== activeUid) {
+      setWorkspace(createEmptyWorkspace(settings.defaultFocusDirective ?? ''));
+      setActivePage('dashboard');
+      writeStoredActivePage(null);
+    }
+    prevUidRef.current = activeUid;
   }, [activeUid]);
 
   // Apply updated defaultFocusDirective when studio form is still blank
@@ -272,13 +337,53 @@ export function App() {
     );
   }
 
-  // Only show auth spinner on explicit /app workspace route so homepage "/" never blocks crawlers/first paint
-  if (routeKind === 'app' && authLoading) {
+  // Restore active sessions smoothly without flashing the logged-out landing page.
+  // Anonymous first-time visitors and search crawlers on "/" (hasSessionHint === false) skip this completely.
+  const isRestoringSession =
+    (authLoading && (routeKind === 'app' || hasSessionHint)) ||
+    (Boolean(firebaseUser) && !account && !authError);
+
+  if (isRestoringSession) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-white text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA]">
+      <div className="min-h-screen flex items-center justify-center bg-[#F9F8F4] text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA]">
         <div className="flex items-center gap-2.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
           <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-          <span>Verifying session and permissions…</span>
+          <span>Restoring your workspace…</span>
+        </div>
+      </div>
+    );
+  }
+
+  // If the user is authenticated with Firebase but Firestore had a transient failure, let them retry instead of dropping to logged-out screen
+  if (firebaseUser && !account && authError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F9F8F4] text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA] px-4">
+        <div className="max-w-md w-full rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#111113] p-6 shadow-sm space-y-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <h1 className="text-base font-semibold">Couldn&apos;t reconnect to your workspace</h1>
+              <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                {authError}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={() => void handleSignOut()}>
+              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+              Sign Out
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                if (typeof window !== 'undefined') window.location.reload();
+              }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Retry
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -309,7 +414,7 @@ export function App() {
           onToggleTheme={toggleTheme}
           account={account}
           entitlements={entitlements}
-          onSignOut={() => void signOutUser()}
+          onSignOut={() => void handleSignOut()}
         />
 
         {/* Account Suspended Banner */}
@@ -534,7 +639,7 @@ export function App() {
                       replaceSettings(restored.settings);
                     }}
                     onResetAllData={handleResetAllData}
-                    onSignOut={() => void signOutUser()}
+                    onSignOut={() => void handleSignOut()}
                     onNotify={pushToast}
                   />
                 )}

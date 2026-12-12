@@ -167,6 +167,62 @@ async function seedDefaultPlanConfigsIfMissing(adminUid: string): Promise<void> 
   }
 }
 
+function isTransientFirestoreError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('offline') ||
+    msg.includes('deadline')
+  );
+}
+
+async function getDocWithTransientRetry(
+  ref: ReturnType<typeof doc>,
+  maxAttempts = 3
+) {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await getDoc(ref);
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts && isTransientFirestoreError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 350));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+function ensureAdminBootstrapInBackground(uid: string, email: string): void {
+  void (async () => {
+    try {
+      const adminRef = doc(db, 'admins', uid);
+      const adminSnap = await getDoc(adminRef);
+      if (!adminSnap.exists()) {
+        await setDoc(adminRef, {
+          uid,
+          email,
+          grantedBy: uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+      await seedDefaultPlanConfigsIfMissing(uid);
+    } catch (err) {
+      console.warn('Background admin bootstrap sync warning:', err);
+    }
+  })();
+}
+
 export async function bootstrapOrSyncUserAccount(firebaseUser: User): Promise<UserAccountRecord> {
   const uid = firebaseUser.uid;
   const email = (firebaseUser.email || '').trim().toLowerCase();
@@ -180,7 +236,7 @@ export async function bootstrapOrSyncUserAccount(firebaseUser: User): Promise<Us
 
   let snap;
   try {
-    snap = await getDoc(userRef);
+    snap = await getDocWithTransientRetry(userRef);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, userPath);
   }
@@ -209,21 +265,7 @@ export async function bootstrapOrSyncUserAccount(firebaseUser: User): Promise<Us
     }
 
     if (isBootstrappedAdmin) {
-      const adminRef = doc(db, 'admins', uid);
-      try {
-        const adminSnap = await getDoc(adminRef);
-        if (!adminSnap.exists()) {
-          await setDoc(adminRef, {
-            uid,
-            email: firebaseUser.email || email,
-            grantedBy: uid,
-            createdAt: serverTimestamp(),
-          });
-        }
-      } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `admins/${uid}`);
-      }
-      await seedDefaultPlanConfigsIfMissing(uid);
+      ensureAdminBootstrapInBackground(uid, firebaseUser.email || email);
     }
 
     const nowIso = new Date().toISOString();
@@ -245,40 +287,24 @@ export async function bootstrapOrSyncUserAccount(firebaseUser: User): Promise<Us
 
   const parsed = parseUserAccountDoc(uid, snap.data() as Record<string, unknown>);
 
-  // Only backfill missing displayName / photoURL so custom profile edits persist across sessions
+  // Only backfill missing displayName / photoURL (non-blocking so transient errors never drop session)
   const nextDisplayName = parsed.displayName.trim() ? parsed.displayName : displayName;
   const nextPhotoURL = parsed.photoURL.trim() ? parsed.photoURL : photoURL;
   if (parsed.displayName !== nextDisplayName || parsed.photoURL !== nextPhotoURL) {
-    try {
-      await updateDoc(userRef, {
-        displayName: nextDisplayName,
-        photoURL: nextPhotoURL,
-        updatedAt: serverTimestamp(),
-      });
-      parsed.displayName = nextDisplayName;
-      parsed.photoURL = nextPhotoURL;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, userPath);
-    }
+    parsed.displayName = nextDisplayName;
+    parsed.photoURL = nextPhotoURL;
+    void updateDoc(userRef, {
+      displayName: nextDisplayName,
+      photoURL: nextPhotoURL,
+      updatedAt: serverTimestamp(),
+    }).catch((err) => {
+      console.warn('Non-fatal profile backfill warning:', err);
+    });
   }
 
-  // Ensure bootstrapped admin has registry entry & seeded plans
+  // Ensure bootstrapped admin has registry entry & seeded plans without blocking session restore
   if (isBootstrappedAdmin) {
-    const adminRef = doc(db, 'admins', uid);
-    try {
-      const adminSnap = await getDoc(adminRef);
-      if (!adminSnap.exists()) {
-        await setDoc(adminRef, {
-          uid,
-          email: firebaseUser.email || email,
-          grantedBy: uid,
-          createdAt: serverTimestamp(),
-        });
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `admins/${uid}`);
-    }
-    await seedDefaultPlanConfigsIfMissing(uid);
+    ensureAdminBootstrapInBackground(uid, firebaseUser.email || email);
   }
 
   return parsed;

@@ -107,8 +107,8 @@ test('renderSeoHtmlDocument injects route metadata, JSON-LD, prerendered HTML, a
   assert.equal(home.isIndexable, true);
   assert.match(home.html, /<link rel="canonical" href="https:\/\/gen1resume\.ai\.studio\/" \/>/);
   assert.match(home.html, /<script type="application\/ld\+json">/);
-  assert.match(home.html, /The resume that gets you hired\./);
-  assert.match(home.html, /Frequently Asked Questions/);
+  assert.match(home.html, /<div id="root"><\/div>/);
+  assert.match(home.html, /<noscript>[\s\S]*The resume that gets you hired\.[\s\S]*Frequently Asked Questions[\s\S]*<\/noscript>/);
 
   const notFound = renderSeoHtmlDocument({
     pathname: '/this-page-does-not-exist',
