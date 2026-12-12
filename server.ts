@@ -101,6 +101,12 @@ async function startServer(): Promise<void> {
     res.send(buildLlmsTxt());
   });
 
+  app.get('/google89ae9bac2abf0a3d.html', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send('google-site-verification: google89ae9bac2abf0a3d.html');
+  });
+
   app.post(
     '/api/gemini/extract',
     requireVerifiedAuthActiveOnly,
