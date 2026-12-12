@@ -8,6 +8,10 @@ export interface ApplicationSettings {
   schemaVersion: number;
   theme: ThemePreference;
   aiNoticeDismissed: boolean;
+  reduceMotion?: boolean;
+  autoSaveVersions?: boolean;
+  warnOnUnsavedLeave?: boolean;
+  defaultFocusDirective?: string;
 }
 
 export interface UserEditRecord {

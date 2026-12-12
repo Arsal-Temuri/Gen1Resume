@@ -113,6 +113,7 @@ export const TailoringStudio: React.FC<{
   onGoToProfile: () => void;
   onGoToPlans: () => void;
   entitlements: EffectiveEntitlements;
+  autoSaveVersions?: boolean;
   onNotify: (
     title: string,
     opts?: { description?: string; tone?: 'neutral' | 'success' | 'warning' | 'error' }
@@ -126,6 +127,7 @@ export const TailoringStudio: React.FC<{
   onGoToProfile,
   onGoToPlans,
   entitlements,
+  autoSaveVersions = true,
   onNotify,
 }) => {
   const [rightMode, setRightMode] = useState<'audit' | 'preview'>('audit');
@@ -325,7 +327,7 @@ export const TailoringStudio: React.FC<{
       let savedVersionId: string | null = null;
       let snapshotFacts = profile.facts;
 
-      if (entitlements.canSaveMoreVersions) {
+      if (autoSaveVersions && entitlements.canSaveMoreVersions) {
         const saved = onSaveVersion({
           jobDescription: workspace.jobDescription,
           resume: result.resume,
@@ -337,7 +339,7 @@ export const TailoringStudio: React.FC<{
         });
         savedVersionId = saved.versionId;
         snapshotFacts = saved.profileSnapshot;
-      } else {
+      } else if (autoSaveVersions && !entitlements.canSaveMoreVersions) {
         onNotify('Saved version limit reached', {
           description: PAID_PLANS_AVAILABLE
             ? `Your ${entitlements.activePlan.name} plan holds up to ${entitlements.maxSavedVersions} cloud versions. Delete an older version or upgrade to save this snapshot.`

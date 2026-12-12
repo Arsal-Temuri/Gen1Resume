@@ -3,6 +3,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
@@ -11,6 +12,7 @@ import {
   subscribePlanConfigs,
   subscribeUserAccount,
   subscribeUserUsageEvents,
+  updateOwnUserProfile,
 } from '../services/firestoreService';
 import { setGeminiAuthTokenProvider } from '../services/geminiService';
 import type {
@@ -33,6 +35,7 @@ interface AuthContextValue {
   signingIn: boolean;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
+  updateAccountProfile: (patch: { displayName: string }) => Promise<void>;
   getEntitlements: (savedVersionsCount: number) => EffectiveEntitlements;
   clearAuthError: () => void;
 }
@@ -169,6 +172,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signOut(auth);
   }, []);
 
+  const updateAccountProfile = useCallback(
+    async (patch: { displayName: string }) => {
+      if (!account) {
+        throw new Error('Please sign in to update your profile.');
+      }
+      const nextName = patch.displayName.trim().slice(0, 120);
+      if (!nextName) {
+        throw new Error('Display name cannot be empty.');
+      }
+      await updateOwnUserProfile(account.uid, {
+        displayName: nextName,
+        photoURL: account.photoURL,
+      });
+      if (auth.currentUser) {
+        try {
+          await updateProfile(auth.currentUser, { displayName: nextName });
+        } catch {
+          // Non-fatal if Auth profile sync is throttled; Firestore is the source of truth
+        }
+      }
+      setAccount((prev) => (prev ? { ...prev, displayName: nextName } : prev));
+    },
+    [account]
+  );
+
   const getEntitlements = useCallback(
     (savedVersionsCount: number): EffectiveEntitlements =>
       computeEntitlements(account, planConfigs, savedVersionsCount),
@@ -186,6 +214,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signingIn,
       signInWithGoogle,
       signOutUser,
+      updateAccountProfile,
       getEntitlements,
       clearAuthError: () => setAuthError(null),
     }),
@@ -199,6 +228,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signingIn,
       signInWithGoogle,
       signOutUser,
+      updateAccountProfile,
       getEntitlements,
     ]
   );

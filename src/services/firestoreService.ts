@@ -245,14 +245,18 @@ export async function bootstrapOrSyncUserAccount(firebaseUser: User): Promise<Us
 
   const parsed = parseUserAccountDoc(uid, snap.data() as Record<string, unknown>);
 
-  // Sync changed Google profile displayName / photoURL via owner Action 1
-  if (parsed.displayName !== displayName || parsed.photoURL !== photoURL) {
+  // Only backfill missing displayName / photoURL so custom profile edits persist across sessions
+  const nextDisplayName = parsed.displayName.trim() ? parsed.displayName : displayName;
+  const nextPhotoURL = parsed.photoURL.trim() ? parsed.photoURL : photoURL;
+  if (parsed.displayName !== nextDisplayName || parsed.photoURL !== nextPhotoURL) {
     try {
       await updateDoc(userRef, {
-        displayName,
-        photoURL,
+        displayName: nextDisplayName,
+        photoURL: nextPhotoURL,
         updatedAt: serverTimestamp(),
       });
+      parsed.displayName = nextDisplayName;
+      parsed.photoURL = nextPhotoURL;
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, userPath);
     }
@@ -278,6 +282,27 @@ export async function bootstrapOrSyncUserAccount(firebaseUser: User): Promise<Us
   }
 
   return parsed;
+}
+
+export async function updateOwnUserProfile(
+  uid: string,
+  patch: { displayName: string; photoURL?: string }
+): Promise<void> {
+  const userPath = `users/${uid}`;
+  const safeDisplayName = patch.displayName.trim().slice(0, 120);
+  const safePhotoURL = (patch.photoURL ?? '').trim().slice(0, 500);
+  if (!safeDisplayName) {
+    throw new Error('Display name cannot be empty.');
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      displayName: safeDisplayName,
+      photoURL: safePhotoURL,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
 }
 
 export function subscribeUserAccount(

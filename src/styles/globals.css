@@ -11,6 +11,7 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    scrollbar-gutter: stable;
   }
 
   body {
@@ -40,6 +41,45 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@keyframes hero-ambient-drift {
+  0%,
+  100% {
+    transform: translate3d(-2%, -1%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2%, 1.5%, 0) scale(1.04);
+  }
+}
+
+.animate-hero-ambient {
+  animation: hero-ambient-drift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.hero-ambient-light {
+  background:
+    radial-gradient(
+      ellipse at 32% 45%,
+      rgba(214, 206, 189, 0.55) 0%,
+      rgba(16, 185, 129, 0.08) 42%,
+      transparent 72%
+    ),
+    radial-gradient(ellipse at 70% 40%, rgba(226, 232, 240, 0.55) 0%, transparent 68%);
+}
+
+.hero-ambient-dark {
+  background:
+    radial-gradient(ellipse at 35% 42%, rgba(16, 185, 129, 0.14) 0%, transparent 62%),
+    radial-gradient(ellipse at 68% 38%, rgba(148, 163, 184, 0.14) 0%, transparent 64%);
+}
+
+.hero-dot-grid {
+  background-image: radial-gradient(circle at 1px 1px, currentColor 1px, transparent 0);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 68% 72% at 50% 35%, black 15%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 72% at 50% 35%, black 15%, transparent 78%);
 }
 
 @media (prefers-reduced-motion: reduce) {

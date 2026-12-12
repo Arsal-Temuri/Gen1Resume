@@ -18,7 +18,26 @@ export const DEFAULT_SETTINGS: ApplicationSettings = {
   schemaVersion: STORAGE_SCHEMA_VERSION,
   theme: 'light',
   aiNoticeDismissed: false,
+  reduceMotion: false,
+  autoSaveVersions: true,
+  warnOnUnsavedLeave: true,
+  defaultFocusDirective: '',
 };
+
+function normalizeSettings(raw: ApplicationSettings): ApplicationSettings {
+  return {
+    schemaVersion: STORAGE_SCHEMA_VERSION,
+    theme: raw.theme === 'dark' ? 'dark' : 'light',
+    aiNoticeDismissed: Boolean(raw.aiNoticeDismissed),
+    reduceMotion: Boolean(raw.reduceMotion),
+    autoSaveVersions: raw.autoSaveVersions !== false,
+    warnOnUnsavedLeave: raw.warnOnUnsavedLeave !== false,
+    defaultFocusDirective:
+      typeof raw.defaultFocusDirective === 'string'
+        ? raw.defaultFocusDirective.slice(0, 240)
+        : '',
+  };
+}
 
 export interface StorageLoadResult<T> {
   data: T;
@@ -138,11 +157,7 @@ export function loadStoredSettings(): StorageLoadResult<ApplicationSettings> {
     const parsed: unknown = JSON.parse(raw);
     if (isValidSettings(parsed)) {
       return {
-        data: {
-          schemaVersion: STORAGE_SCHEMA_VERSION,
-          theme: parsed.theme,
-          aiNoticeDismissed: Boolean(parsed.aiNoticeDismissed),
-        },
+        data: normalizeSettings(parsed),
         corrupted: false,
       };
     }
@@ -237,11 +252,7 @@ export function parseAndValidateBackupJson(rawText: string): {
   }
 
   const settings: ApplicationSettings = isValidSettings(record.settings)
-    ? {
-        schemaVersion: STORAGE_SCHEMA_VERSION,
-        theme: record.settings.theme,
-        aiNoticeDismissed: Boolean(record.settings.aiNoticeDismissed),
-      }
+    ? normalizeSettings(record.settings)
     : { ...DEFAULT_SETTINGS };
 
   return { profile, versions, settings, warnings };

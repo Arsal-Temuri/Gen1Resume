@@ -211,65 +211,91 @@ export const AuthGate: React.FC<{
       </header>
 
       <main id="top" className="flex-1">
-        {/* Hero Typography Block */}
-        <section className="max-w-[1220px] mx-auto px-4 sm:px-8 pt-10 sm:pt-20 pb-8 sm:pb-14 text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.65, ease: EASE_OUT_EXPO }}
-            className="max-w-3xl mx-auto flex flex-col items-center"
+        {/* Hero Typography Block with Restrained Editorial Ambient Wash */}
+        <section className="relative overflow-hidden">
+          {/* Subtle Breathing Daylight / Studio Ambient Gradient */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
           >
-            <h1 className="font-display text-[clamp(2.35rem,8vw,5.4rem)] font-semibold tracking-[-0.042em] leading-[0.98] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
-              The resume that gets you hired.
-            </h1>
+            <div className="hero-ambient-light dark:hidden animate-hero-ambient absolute -top-28 left-1/2 -translate-x-1/2 w-[min(1100px,140vw)] h-[460px] rounded-full blur-3xl opacity-75" />
+            <div className="hidden dark:block hero-ambient-dark animate-hero-ambient absolute -top-32 left-1/2 -translate-x-1/2 w-[min(1040px,135vw)] h-[440px] rounded-full blur-3xl opacity-55" />
+            {/* Whisper-quiet Architectural Grid Fade */}
+            <div className="hero-dot-grid absolute inset-0 opacity-[0.32] dark:opacity-[0.16]" />
+          </div>
 
-            <p className="mt-4 sm:mt-5 text-[15px] sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-lg leading-relaxed">
-              Write your experience once. Get a crisp, honest one-page resume tailored to any job in minutes.
-            </p>
+          <div className="relative z-10 max-w-[1220px] mx-auto px-4 sm:px-8 pt-10 sm:pt-20 pb-8 sm:pb-14 text-center">
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
+              className="max-w-3xl mx-auto flex flex-col items-center"
+            >
+              <h1 className="font-display text-[clamp(2.35rem,8vw,5.4rem)] font-semibold tracking-[-0.042em] leading-[0.98] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
+                The resume that{' '}
+                <span className="bg-gradient-to-r from-[#0B0B0C] via-[#1E3A34] to-[#047857] dark:from-white dark:via-zinc-200 dark:to-emerald-300 bg-clip-text text-transparent">
+                  gets you hired.
+                </span>
+              </h1>
 
-            {/* Auth Error Banner (Only When Active) */}
-            <AnimatePresence>
-              {authError && (
-                <motion.div
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  role="alert"
-                  className="mt-5 w-full max-w-md rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/60 px-4 py-3 text-xs text-red-700 dark:text-red-300 flex items-start justify-between gap-3 text-left"
-                >
-                  <div className="flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span className="leading-relaxed break-words">{authError}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onDismissError}
-                    className="font-medium underline shrink-0 cursor-pointer"
-                  >
-                    Dismiss
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <div className="mt-7 sm:mt-8 w-full sm:w-auto flex justify-center">
-              <motion.button
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.985 }}
-                transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-                onClick={onSignIn}
-                disabled={signingIn}
-                className="group w-full sm:w-auto max-w-xs sm:max-w-none inline-flex items-center justify-center gap-2.5 min-h-[48px] px-7 rounded-full text-sm font-medium bg-[#0B0B0C] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B] dark:hover:bg-zinc-200 transition-colors duration-150 whitespace-nowrap cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B0B0C] dark:focus-visible:ring-white focus-visible:ring-offset-2"
+              <motion.p
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.55, delay: 0.08, ease: EASE_OUT_EXPO }}
+                className="mt-4 sm:mt-5 text-[15px] sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-lg leading-relaxed"
               >
-                <span>{signingIn ? 'Opening workspace…' : 'Create My Resume'}</span>
-                <ArrowRight
-                  className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </motion.button>
-            </div>
-          </motion.div>
+                Write your experience once. Get a crisp, honest one-page resume tailored to any job in minutes.
+              </motion.p>
+
+              {/* Auth Error Banner (Only When Active) */}
+              <AnimatePresence>
+                {authError && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    role="alert"
+                    className="mt-5 w-full max-w-md rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/60 px-4 py-3 text-xs text-red-700 dark:text-red-300 flex items-start justify-between gap-3 text-left"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span className="leading-relaxed break-words">{authError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onDismissError}
+                      className="font-medium underline shrink-0 cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.55, delay: 0.14, ease: EASE_OUT_EXPO }}
+                className="mt-7 sm:mt-8 w-full sm:w-auto flex justify-center"
+              >
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.985 }}
+                  transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                  onClick={onSignIn}
+                  disabled={signingIn}
+                  className="group w-full sm:w-auto max-w-xs sm:max-w-none inline-flex items-center justify-center gap-2.5 min-h-[48px] px-7 rounded-full text-sm font-medium bg-[#0B0B0C] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B] dark:hover:bg-zinc-200 shadow-sm hover:shadow-md transition-all duration-150 whitespace-nowrap cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B0B0C] dark:focus-visible:ring-white focus-visible:ring-offset-2"
+                >
+                  <span>{signingIn ? 'Opening workspace…' : 'Create My Resume'}</span>
+                  <ArrowRight
+                    className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </motion.button>
+              </motion.div>
+            </motion.div>
+          </div>
         </section>
 
         {/* Centerpiece: Museum-Grade Living 1-Page Resume Artifact on Studio Stone Stage */}

@@ -61,12 +61,7 @@ export const Dashboard: React.FC<{
   return (
     <div className="space-y-8">
       {/* Sculptural Full-Width Editorial Hero */}
-      <motion.section
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, ease: EASE_OUT_EXPO }}
-        className="relative rounded-2xl overflow-hidden border border-[#E4E4E7] dark:border-[#222226] bg-[#09090B] text-white"
-      >
+      <section className="relative rounded-2xl overflow-hidden border border-[#E4E4E7] dark:border-[#222226] bg-[#09090B] text-white">
         {!heroImgFailed ? (
           <img
             src={heroDarkDesk}
@@ -186,14 +181,11 @@ export const Dashboard: React.FC<{
             </div>
           </div>
         </div>
-      </motion.section>
+      </section>
 
       {/* Architectural Hairline 4-Metric Strip */}
-      <motion.section
+      <section
         aria-label="Workspace overview"
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.12, ease: EASE_OUT_EXPO }}
         className="rounded-xl border border-[#E4E4E7] dark:border-[#222226] bg-white dark:bg-[#111113] grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E4E4E7] dark:divide-[#222226] overflow-hidden"
       >
         <button
@@ -267,15 +259,12 @@ export const Dashboard: React.FC<{
                 : '—'}
           </p>
         </button>
-      </motion.section>
+      </section>
 
       {/* Ultra-Clean Action Prompt when Vault Needs Setup or Approval */}
       {!profile ? (
-        <motion.section
+        <section
           aria-label="Quick start"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2, ease: EASE_OUT_EXPO }}
           className="grid grid-cols-1 md:grid-cols-3 gap-4"
         >
           {[
@@ -326,7 +315,7 @@ export const Dashboard: React.FC<{
               </div>
             </motion.button>
           ))}
-        </motion.section>
+        </section>
       ) : (
         profileStats.pendingFacts > 0 &&
         profileStats.approvedFacts === 0 && (
@@ -345,13 +334,7 @@ export const Dashboard: React.FC<{
       )}
 
       {/* Recent Resumes */}
-      <motion.section
-        aria-label="Recent resumes"
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5, delay: 0.24, ease: EASE_OUT_EXPO }}
-        className="space-y-3"
-      >
+      <section aria-label="Recent resumes" className="space-y-3">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-display text-lg font-semibold tracking-tight text-[#09090B] dark:text-[#FAFAFA]">
             Recent Resumes
@@ -444,7 +427,7 @@ export const Dashboard: React.FC<{
             </table>
           </div>
         )}
-      </motion.section>
+      </section>
     </div>
   );
 };

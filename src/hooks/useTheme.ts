@@ -37,6 +37,14 @@ export function useTheme() {
     setSettings((prev) => ({ ...prev, aiNoticeDismissed: true }));
   }, []);
 
+  const updateSettings = useCallback((patch: Partial<ApplicationSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetSettings = useCallback(() => {
+    setSettings({ ...DEFAULT_SETTINGS });
+  }, []);
+
   const replaceSettings = useCallback((next: ApplicationSettings) => {
     setSettings(next ?? { ...DEFAULT_SETTINGS });
   }, []);
@@ -47,6 +55,8 @@ export function useTheme() {
     setTheme,
     toggleTheme,
     dismissAiNotice,
+    updateSettings,
+    resetSettings,
     replaceSettings,
   };
 }
