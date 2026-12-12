@@ -7,7 +7,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import heroDarkDesk from '../assets/images/hero_editorial_desk_1796293960154.jpg';
+import heroDarkDesk from '../assets/images/hero_editorial_desk.webp';
 import type { ProfileStats } from '../hooks/useMasterProfile';
 import type { VersionSnapshot } from '../types/history';
 import type { MasterProfile } from '../types/profile';

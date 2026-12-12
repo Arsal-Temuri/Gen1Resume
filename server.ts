@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -23,6 +24,12 @@ import {
   tryReserveInFlightTailor,
   type AuthenticatedRequest,
 } from './server/auth.ts';
+import {
+  buildLlmsTxt,
+  buildRobotsTxt,
+  buildSitemapXml,
+  renderSeoHtmlDocument,
+} from './server/seo.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -73,6 +80,25 @@ async function startServer(): Promise<void> {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true });
+  });
+
+  // Search engine & AI search crawler endpoints (consistent across dev and prod)
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildRobotsTxt());
+  });
+
+  app.get('/sitemap.xml', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildSitemapXml());
+  });
+
+  app.get('/llms.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buildLlmsTxt());
   });
 
   app.post(
@@ -331,14 +357,51 @@ async function startServer(): Promise<void> {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    app.get('*', async (req: Request, res: Response, next) => {
+      try {
+        const templatePath = path.resolve(__dirname, 'index.html');
+        const rawTemplate = fs.readFileSync(templatePath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const rendered = renderSeoHtmlDocument({
+          pathname: req.path,
+          templateHtml: transformed,
+          hostHeader: req.headers.host,
+        });
+        if (!rendered.isIndexable) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        res.status(rendered.statusCode).setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.send(rendered.html);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const prodTemplatePath = path.join(distPath, 'index.html');
+    const prodTemplateHtml = fs.existsSync(prodTemplatePath)
+      ? fs.readFileSync(prodTemplatePath, 'utf-8')
+      : '';
+
+    // Disable automatic index.html serving so "/" also runs through SEO head + prerender injection
+    app.use(express.static(distPath, { index: false }));
+
+    app.get('*', (req: Request, res: Response) => {
+      const rendered = renderSeoHtmlDocument({
+        pathname: req.path,
+        templateHtml: prodTemplateHtml,
+        hostHeader: req.headers.host,
+      });
+      if (!rendered.isIndexable) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      }
+      res.status(rendered.statusCode).setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(rendered.html);
     });
   }
 

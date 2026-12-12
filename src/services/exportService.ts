@@ -1,6 +1,5 @@
 import type { ApplicationBackupPayload } from '../types/history';
 import type { GeneratedResume } from '../types/resume';
-import { generateResumeDocx } from '../utils/docxResumeGenerator';
 import {
   generateOnePageResumePdf,
   type GeneratedPdfResumeResult,
@@ -41,6 +40,7 @@ export function exportResumeAsPdf(resume: GeneratedResume): PdfDownloadSummary {
 }
 
 export async function exportResumeAsWord(resume: GeneratedResume): Promise<string> {
+  const { generateResumeDocx } = await import('../utils/docxResumeGenerator');
   const result = await generateResumeDocx(resume);
   triggerBlobDownload(result.blob, result.filename);
   return result.filename;

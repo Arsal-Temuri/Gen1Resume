@@ -6,13 +6,15 @@ import {
   Briefcase,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   FileText,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import heroDarkDesk from '../../assets/images/hero_editorial_desk_1796293960154.jpg';
-import heroLightAtelier from '../../assets/images/hero_light_atelier_1796293962954.jpg';
+import heroDarkDesk from '../../assets/images/hero_editorial_desk.webp';
+import heroLightAtelier from '../../assets/images/hero_light_atelier.webp';
+import { FAQ_ITEMS } from '../../seo/catalog';
 import { DEFAULT_PLAN_CONFIGS, PAID_PLANS_AVAILABLE, PLAN_TIER_ORDER } from '../../utils/rbac';
 import { SiteFooter } from '../shared/SiteFooter';
 
@@ -128,12 +130,21 @@ export const AuthGate: React.FC<{
   authError: string | null;
   onSignIn: () => void;
   onDismissError: () => void;
-}> = ({ signingIn, authError, onSignIn, onDismissError }) => {
+  onNavigatePath?: (path: string) => void;
+}> = ({ signingIn, authError, onSignIn, onDismissError, onNavigatePath }) => {
   const [activePresetId, setActivePresetId] = useState<RolePresetId>('marketing');
+  const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0]?.id ?? null);
   const [stageImgFailed, setStageImgFailed] = useState(false);
   const [editorialImgFailed, setEditorialImgFailed] = useState(false);
 
   const preset = RESUME_PRESETS.find((p) => p.id === activePresetId) ?? RESUME_PRESETS[0];
+
+  const handleRouteLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (!onNavigatePath) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigatePath(path);
+  };
 
   return (
     <div className="min-h-screen flex flex-col overflow-x-clip bg-[#F9F8F4] text-[#0B0B0C] dark:bg-[#09090B] dark:text-[#FAFAFA] selection:bg-[#0B0B0C] selection:text-white dark:selection:bg-white dark:selection:text-[#09090B]">
@@ -165,34 +176,38 @@ export const AuthGate: React.FC<{
             <span className="font-display text-[17px] font-semibold tracking-tight">Gen1Resume</span>
           </a>
 
-          {/* Zone 2: Minimal Single-Line Navigation */}
+          {/* Zone 2: Minimal Single-Line Navigation (4 links, uncrowded) */}
           <nav
             aria-label="Primary navigation"
             className="hidden md:flex items-center gap-7 text-sm text-[#52525B] dark:text-[#A1A1AA]"
           >
             <a
-              href="#resume-preview"
-              className="hover:text-[#0B0B0C] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              The Resume
-            </a>
-            <a
-              href="#problem-solution"
-              className="hover:text-[#0B0B0C] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Why Us
-            </a>
-            <a
-              href="#how-it-works"
+              href="/how-it-works"
+              onClick={(e) => handleRouteLink(e, '/how-it-works')}
               className="hover:text-[#0B0B0C] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               How it Works
             </a>
             <a
-              href="#pricing"
+              href="/ai-resume-tailoring"
+              onClick={(e) => handleRouteLink(e, '/ai-resume-tailoring')}
+              className="hover:text-[#0B0B0C] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              AI Tailoring
+            </a>
+            <a
+              href="/pricing"
+              onClick={(e) => handleRouteLink(e, '/pricing')}
               className="hover:text-[#0B0B0C] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Pricing
+            </a>
+            <a
+              href="/guides"
+              onClick={(e) => handleRouteLink(e, '/guides')}
+              className="hover:text-[#0B0B0C] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Guides
             </a>
           </nav>
 
@@ -242,9 +257,9 @@ export const AuthGate: React.FC<{
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.55, delay: 0.08, ease: EASE_OUT_EXPO }}
-                className="mt-4 sm:mt-5 text-[15px] sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-lg leading-relaxed"
+                className="mt-4 sm:mt-5 text-[15px] sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-xl leading-relaxed [text-wrap:balance]"
               >
-                Write your experience once. Get a crisp, honest one-page resume tailored to any job in minutes.
+                Fact-verified AI resume tailoring. Store your real experience once and get a crisp, honest one-page ATS resume tailored to any job description in minutes.
               </motion.p>
 
               {/* Auth Error Banner (Only When Active) */}
@@ -317,6 +332,9 @@ export const AuthGate: React.FC<{
                   src={heroLightAtelier}
                   alt=""
                   aria-hidden="true"
+                  width={1600}
+                  height={1067}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setStageImgFailed(true)}
                   className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-45 dark:hidden"
@@ -325,6 +343,9 @@ export const AuthGate: React.FC<{
                   src={heroDarkDesk}
                   alt=""
                   aria-hidden="true"
+                  width={1600}
+                  height={1067}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setStageImgFailed(true)}
                   className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-50 hidden dark:block"
@@ -383,9 +404,9 @@ export const AuthGate: React.FC<{
                 {/* Executive Resume Header */}
                 <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1.5 pb-4 border-b-[1.5px] border-[#111113]">
                   <div className="min-w-0">
-                    <h2 className="font-display text-xl sm:text-[28px] font-semibold tracking-[-0.02em] text-[#09090B] leading-none">
+                    <p className="font-display text-xl sm:text-[28px] font-semibold tracking-[-0.02em] text-[#09090B] leading-none">
                       Claire Bennett
-                    </h2>
+                    </p>
                     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-[#52525B]">
                       <span>Seattle, WA</span>
                       <span aria-hidden="true">·</span>
@@ -424,9 +445,9 @@ export const AuthGate: React.FC<{
                   >
                     {/* Summary */}
                     <div className="space-y-1.5">
-                      <h3 className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
+                      <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
                         Summary
-                      </h3>
+                      </p>
                       <p className="text-[12.5px] sm:text-[13.5px] leading-[1.6] text-[#27272A]">
                         {preset.summary}
                       </p>
@@ -434,9 +455,9 @@ export const AuthGate: React.FC<{
 
                     {/* Experience */}
                     <div className="space-y-4">
-                      <h3 className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase border-b border-black/[0.08] pb-1.5">
+                      <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase border-b border-black/[0.08] pb-1.5">
                         Experience
-                      </h3>
+                      </p>
 
                       {/* Job 1 */}
                       <div className="space-y-2">
@@ -494,9 +515,9 @@ export const AuthGate: React.FC<{
                     {/* Education & Skills Footer Inside Resume */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 sm:gap-5 pt-4 border-t border-black/[0.08]">
                       <div className="sm:col-span-5 space-y-1">
-                        <h3 className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
+                        <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
                           Education
-                        </h3>
+                        </p>
                         <p className="text-[12.5px] font-medium text-[#09090B]">
                           B.A. in Communications
                         </p>
@@ -506,9 +527,9 @@ export const AuthGate: React.FC<{
                       </div>
 
                       <div className="sm:col-span-7 space-y-1">
-                        <h3 className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
+                        <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
                           Core Skills
-                        </h3>
+                        </p>
                         <p className="text-[12px] sm:text-[12.5px] leading-[1.6] text-[#27272A]">
                           {preset.skills.join(' · ')}
                         </p>
@@ -887,6 +908,10 @@ export const AuthGate: React.FC<{
                       <img
                         src={heroLightAtelier}
                         alt="Minimalist sunlit architectural workspace with crisp archival paper"
+                        width={1600}
+                        height={1067}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setEditorialImgFailed(true)}
                         className="w-full h-full object-cover dark:hidden"
@@ -894,6 +919,10 @@ export const AuthGate: React.FC<{
                       <img
                         src={heroDarkDesk}
                         alt="Minimalist obsidian architectural desk with a clean sheet of archival paper"
+                        width={1600}
+                        height={1067}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={() => setEditorialImgFailed(true)}
                         className="w-full h-full object-cover hidden dark:block"
@@ -1029,9 +1058,68 @@ export const AuthGate: React.FC<{
             </div>
           </div>
         </section>
+        {/* Restrained AEO / User FAQ Section */}
+        <section
+          id="faq"
+          aria-label="Frequently asked questions"
+          className="border-t border-black/[0.07] dark:border-white/[0.08] bg-white dark:bg-[#0C0C0F]"
+        >
+          <div className="max-w-[1220px] mx-auto px-4 sm:px-8 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16">
+            <div className="lg:col-span-4 space-y-3">
+              <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">FAQ</p>
+              <h2 className="font-display text-3xl sm:text-[36px] font-semibold tracking-[-0.035em] leading-[1.08] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
+                Clear answers before you start.
+              </h2>
+              <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                How Gen1Resume tailors to job descriptions, verifies every bullet, and keeps your one-page PDF ATS-ready.
+              </p>
+              <div className="pt-2">
+                <a
+                  href="/faq"
+                  onClick={(e) => handleRouteLink(e, '/faq')}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-[#0B0B0C] dark:text-white hover:underline"
+                >
+                  <span>View all FAQs</span>
+                  <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+
+            <div className="lg:col-span-8 divide-y divide-black/[0.08] dark:divide-white/[0.08] border-y border-black/[0.08] dark:border-white/[0.08]">
+              {FAQ_ITEMS.slice(0, 6).map((item) => {
+                const isOpen = openFaqId === item.id;
+                return (
+                  <div key={item.id} className="py-5">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenFaqId(isOpen ? null : item.id)}
+                      className="w-full flex items-center justify-between gap-4 text-left cursor-pointer group"
+                    >
+                      <h3 className="font-display text-base sm:text-lg font-semibold tracking-tight text-[#0B0B0C] dark:text-[#FAFAFA] group-hover:text-zinc-700 dark:group-hover:text-zinc-200 transition-colors">
+                        {item.question}
+                      </h3>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#71717A] shrink-0 transition-transform duration-200 ${
+                          isOpen ? 'rotate-180' : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {isOpen && (
+                      <p className="mt-3 text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
+                        {item.answer}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
       </main>
 
-      <SiteFooter variant="landing" />
+      <SiteFooter variant="landing" onNavigatePath={onNavigatePath} />
     </div>
   );
 };

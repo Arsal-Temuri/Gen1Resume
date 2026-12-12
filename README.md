@@ -65,20 +65,24 @@
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                    Browser (React 19 + Vite + Tailwind v4)              │
 │                                                                         │
-│  Dashboard │ Master Profile Vault │ Tailoring Studio │ Version History  │
+│  Public SEO Pages (/ , /ai-resume-tailoring , /ats-resume-optimization, │
+│    /how-it-works , /pricing , /faq , /guides , /about , /privacy, /terms)│
+│  Authenticated Workspace (/app: Dashboard, Master Profile, Studio,      │
+│    Version History, Plans, Account Profile, Settings, Admin Console)    │
 │                                                                         │
-│  • Local persistence via localStorage (Profile Vault + Version History) │
+│  • Private cloud persistence via Google Auth + Cloud Firestore          │
 │  • Client-side ATS exports (jsPDF 1-page vector PDF, OpenXML .docx)     │
 │  • Deterministic validators, match scoring, undo/redo, version diffing  │
 └───────────────────────────────────┬─────────────────────────────────────┘
-                                    │ JSON over /api/gemini/*
+                                    │ Verified Bearer ID Token over /api/gemini/*
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                     Express Server (server.ts, Port 3000)               │
 │                                                                         │
-│  • Security headers + 5-min sliding-window rate limiter (30 req / IP)   │
-│  • Input validation & PDF %PDF- magic-byte check (10 MB PDF limit)      │
-│  • AbortController request cancellation & exponential backoff retries   │
+│  • Server-side SEO HTML injection, JSON-LD, /robots.txt, /sitemap.xml,  │
+│    /llms.txt, and true HTTP 404 responses for unknown routes            │
+│  • Firebase Auth token verification & atomic monthly quota metering     │
+│  • Security headers, rate limiting, and PDF %PDF- magic-byte checks     │
 │  • Serves Vite middleware in dev / static dist/ bundle in production    │
 └───────────────────────────────────┬─────────────────────────────────────┘
                                     │ @google/genai (server-side API key)
@@ -272,10 +276,12 @@ All AI endpoints are rate-limited to **30 requests per 5-minute sliding window p
 
 ---
 
-## Data Privacy & Persistence
+## Data Privacy, Persistence & SEO Endpoints
 
-- **Local-First Browser Storage**: Your Master Profile Vault (`gen1resume:v1:profile`) and Version History snapshots (`gen1resume:v1:versions`) are stored locally in your browser's `localStorage`—there is no third-party database storing your resume data.
-- **Scoped AI Requests**: Only the resume text/PDF being extracted or the **Approved** facts + target job description you submit are forwarded by your local Express server to the Gemini API. Pending or Rejected facts never leave the Master Profile Vault.
+- **Private Cloud Vault (Firebase Auth + Cloud Firestore):** Your Master Profile Vault and Version History snapshots are stored privately under your verified Google account in Cloud Firestore, protected by strict per-user security rules. You can export a full JSON backup or clear all workspace data anytime from **Settings**.
+- **Scoped AI Requests (Zero PII Leakage):** Only the resume text/PDF being extracted or the **Approved** facts + target job description you submit are forwarded by the Express server to the Gemini API. Pending/Rejected facts and private contact fields (email address and phone number) are excluded from AI tailoring payloads.
+- **Plans:** Starter (`$0/month`, 3 tailored resumes/month) is live for all users; Pro (`$9/month`, 40/month) and Enterprise (`$29/month`, 200/month) are currently previewed as coming soon (`PAID_PLANS_AVAILABLE = false`).
+- **Search & AI Discovery Endpoints:** `/robots.txt` (allows search & AI search bots, disallows training bots), `/sitemap.xml`, and `/llms.txt` are served directly from Express alongside pre-rendered public route HTML and Schema.org JSON-LD.
 
 ---
 

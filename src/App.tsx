@@ -1,28 +1,61 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Ban, CloudUpload, Loader2 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AuthGate } from './components/auth/AuthGate';
 import { TopNav, type AppPage } from './components/navigation/TopNav';
+import { SiteFooter } from './components/shared/SiteFooter';
 import { ToastContainer } from './components/shared/ToastContainer';
 import { Button } from './components/shared/ui';
-import { SiteFooter } from './components/shared/SiteFooter';
 import { useAuth } from './contexts/AuthContext';
 import { useMasterProfile } from './hooks/useMasterProfile';
 import { useTheme } from './hooks/useTheme';
 import { useToast } from './hooks/useToast';
 import { useVersionHistory } from './hooks/useVersionHistory';
-import { AccountProfilePage } from './pages/AccountProfilePage';
-import { AdminConsolePage } from './pages/AdminConsolePage';
-import { Dashboard } from './pages/Dashboard';
-import { MasterProfilePage } from './pages/MasterProfile';
-import { PlansBillingPage } from './pages/PlansBillingPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { TailoringStudio, type ActiveWorkspaceState } from './pages/TailoringStudio';
-import { VersionHistoryPage } from './pages/VersionHistory';
+import type { ActiveWorkspaceState } from './pages/TailoringStudio';
+import { normalizePathname, resolveRouteKind } from './seo/catalog';
+import { syncClientDocumentSeo } from './seo/navigation';
 import { resetAllStoredData } from './services/storageService';
 import type { VersionSnapshot } from './types/history';
 
+// Code-split authenticated workspace & secondary public pages so the landing page loads fast
+const AccountProfilePage = lazy(() =>
+  import('./pages/AccountProfilePage').then((m) => ({ default: m.AccountProfilePage }))
+);
+const AdminConsolePage = lazy(() =>
+  import('./pages/AdminConsolePage').then((m) => ({ default: m.AdminConsolePage }))
+);
+const Dashboard = lazy(() =>
+  import('./pages/Dashboard').then((m) => ({ default: m.Dashboard }))
+);
+const MasterProfilePage = lazy(() =>
+  import('./pages/MasterProfile').then((m) => ({ default: m.MasterProfilePage }))
+);
+const PlansBillingPage = lazy(() =>
+  import('./pages/PlansBillingPage').then((m) => ({ default: m.PlansBillingPage }))
+);
+const PublicPageView = lazy(() =>
+  import('./pages/PublicPages').then((m) => ({ default: m.PublicPageView }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const TailoringStudio = lazy(() =>
+  import('./pages/TailoringStudio').then((m) => ({ default: m.TailoringStudio }))
+);
+const VersionHistoryPage = lazy(() =>
+  import('./pages/VersionHistory').then((m) => ({ default: m.VersionHistoryPage }))
+);
+
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+
+const PageSuspenseFallback: React.FC = () => (
+  <div className="min-h-[45vh] flex items-center justify-center">
+    <div className="flex items-center gap-2.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
+      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+      <span>Loading…</span>
+    </div>
+  </div>
+);
 
 function createEmptyWorkspace(defaultFocusDirective = ''): ActiveWorkspaceState {
   return {
@@ -48,6 +81,9 @@ function deepClone<T>(value: T): T {
 }
 
 export function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? normalizePathname(window.location.pathname) : '/'
+  );
   const [activePage, setActivePage] = useState<AppPage>('dashboard');
   const {
     theme,
@@ -75,6 +111,7 @@ export function App() {
     clearAuthError,
   } = useAuth();
 
+  const isSignedIn = Boolean(firebaseUser && account);
   const isSuspended = account?.status === 'suspended';
   const activeUid = account?.uid ?? null;
 
@@ -84,6 +121,41 @@ export function App() {
   const [workspace, setWorkspace] = useState<ActiveWorkspaceState>(() =>
     createEmptyWorkspace(settings.defaultFocusDirective ?? '')
   );
+
+  // Sync browser back/forward history with React route state
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(normalizePathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Keep document <title>, meta description, canonical, and OG tags in sync on SPA transitions
+  useEffect(() => {
+    syncClientDocumentSeo(isSignedIn && pathname === '/' ? '/app' : pathname);
+  }, [pathname, isSignedIn]);
+
+  const navigatePath = useCallback((nextPath: string) => {
+    const normalized = normalizePathname(nextPath);
+    if (typeof window !== 'undefined') {
+      if (normalizePathname(window.location.pathname) !== normalized) {
+        window.history.pushState({}, '', normalized);
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+    setPathname(normalized);
+  }, []);
+
+  const handleSignIn = useCallback(async () => {
+    await signInWithGoogle();
+    if (typeof window !== 'undefined') {
+      const currentKind = resolveRouteKind(window.location.pathname);
+      if (currentKind !== 'home' && currentKind !== 'app') {
+        navigatePath('/app');
+      }
+    }
+  }, [navigatePath, signInWithGoogle]);
 
   // Reset active studio workspace whenever signed-in user changes
   useEffect(() => {
@@ -180,7 +252,28 @@ export function App() {
     setWorkspace(createEmptyWorkspace(''));
   }, [masterProfile, resetSettings, versionHistory]);
 
-  if (authLoading) {
+  const routeKind = resolveRouteKind(pathname);
+
+  // Secondary public pages & 404 ALWAYS render immediately without waiting on Firebase Auth
+  if (routeKind !== 'home' && routeKind !== 'app') {
+    return (
+      <MotionConfig reducedMotion={settings.reduceMotion ? 'always' : 'user'}>
+        <Suspense fallback={<PageSuspenseFallback />}>
+          <PublicPageView
+            routeId={routeKind}
+            isSignedIn={isSignedIn}
+            signingIn={signingIn}
+            onSignIn={() => void handleSignIn()}
+            onOpenWorkspace={() => navigatePath('/app')}
+            onNavigatePath={navigatePath}
+          />
+        </Suspense>
+      </MotionConfig>
+    );
+  }
+
+  // Only show auth spinner on explicit /app workspace route so homepage "/" never blocks crawlers/first paint
+  if (routeKind === 'app' && authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-white text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA]">
         <div className="flex items-center gap-2.5 text-sm text-[#52525B] dark:text-[#A1A1AA]">
@@ -197,8 +290,9 @@ export function App() {
         <AuthGate
           signingIn={signingIn}
           authError={authError}
-          onSignIn={() => void signInWithGoogle()}
+          onSignIn={() => void handleSignIn()}
           onDismissError={clearAuthError}
+          onNavigatePath={navigatePath}
         />
       </MotionConfig>
     );
@@ -301,162 +395,164 @@ export function App() {
         )}
 
         <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={activePage}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-            >
-              {activePage === 'dashboard' && (
-                <Dashboard
-                  profile={masterProfile.profile}
-                  profileStats={masterProfile.stats}
-                  versions={versionHistory.versions}
-                  averageVerificationScore={versionHistory.averageVerificationScore}
-                  latestActivityDate={versionHistory.latestActivityDate}
-                  userName={account.displayName}
-                  entitlements={entitlements}
-                  onNavigate={navigateTo}
-                  onLoadSampleProfile={() => {
-                    masterProfile.loadSampleProfile();
-                    pushToast('Sample CS Graduate Profile loaded', {
-                      description: 'Review and approve facts in your Master Profile Vault.',
-                      tone: 'success',
-                    });
-                  }}
-                  onOpenVersion={handleOpenVersion}
-                />
-              )}
+          <Suspense fallback={<PageSuspenseFallback />}>
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={activePage}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
+              >
+                {activePage === 'dashboard' && (
+                  <Dashboard
+                    profile={masterProfile.profile}
+                    profileStats={masterProfile.stats}
+                    versions={versionHistory.versions}
+                    averageVerificationScore={versionHistory.averageVerificationScore}
+                    latestActivityDate={versionHistory.latestActivityDate}
+                    userName={account.displayName}
+                    entitlements={entitlements}
+                    onNavigate={navigateTo}
+                    onLoadSampleProfile={() => {
+                      masterProfile.loadSampleProfile();
+                      pushToast('Sample CS Graduate Profile loaded', {
+                        description: 'Review and approve facts in your Master Profile Vault.',
+                        tone: 'success',
+                      });
+                    }}
+                    onOpenVersion={handleOpenVersion}
+                  />
+                )}
 
-              {activePage === 'profile' && (
-                <MasterProfilePage
-                  profile={masterProfile.profile}
-                  stats={masterProfile.stats}
-                  onReplaceFromExtracted={(data, source) => {
-                    masterProfile.replaceFromExtracted(data, source, false);
-                  }}
-                  onMergeFromExtracted={(data, source) =>
-                    masterProfile.mergeFromExtracted(data, source)
-                  }
-                  onLoadSample={masterProfile.loadSampleProfile}
-                  onSetFactStatus={masterProfile.setFactStatus}
-                  onApproveAllPending={masterProfile.approveAllPending}
-                  onEditFact={masterProfile.editFactContent}
-                  onDeleteFact={masterProfile.deleteFact}
-                  onUpsertHeaderField={masterProfile.upsertHeaderField}
-                  onAddManualFact={masterProfile.addManualFact}
-                  onAddExperienceEntry={masterProfile.addExperienceEntry}
-                  onAddProjectEntry={masterProfile.addProjectEntry}
-                  onAddEducationEntry={masterProfile.addEducationEntry}
-                  onAddCredentialEntry={masterProfile.addCredentialEntry}
-                  onGoToStudio={() => navigateTo('studio')}
-                  onGoToPlans={() => navigateTo('plans')}
-                  entitlements={entitlements}
-                  onNotify={pushToast}
-                />
-              )}
+                {activePage === 'profile' && (
+                  <MasterProfilePage
+                    profile={masterProfile.profile}
+                    stats={masterProfile.stats}
+                    onReplaceFromExtracted={(data, source) => {
+                      masterProfile.replaceFromExtracted(data, source, false);
+                    }}
+                    onMergeFromExtracted={(data, source) =>
+                      masterProfile.mergeFromExtracted(data, source)
+                    }
+                    onLoadSample={masterProfile.loadSampleProfile}
+                    onSetFactStatus={masterProfile.setFactStatus}
+                    onApproveAllPending={masterProfile.approveAllPending}
+                    onEditFact={masterProfile.editFactContent}
+                    onDeleteFact={masterProfile.deleteFact}
+                    onUpsertHeaderField={masterProfile.upsertHeaderField}
+                    onAddManualFact={masterProfile.addManualFact}
+                    onAddExperienceEntry={masterProfile.addExperienceEntry}
+                    onAddProjectEntry={masterProfile.addProjectEntry}
+                    onAddEducationEntry={masterProfile.addEducationEntry}
+                    onAddCredentialEntry={masterProfile.addCredentialEntry}
+                    onGoToStudio={() => navigateTo('studio')}
+                    onGoToPlans={() => navigateTo('plans')}
+                    entitlements={entitlements}
+                    onNotify={pushToast}
+                  />
+                )}
 
-              {activePage === 'studio' && (
-                <TailoringStudio
-                  profile={masterProfile.profile}
-                  profileStats={masterProfile.stats}
-                  workspace={workspace}
-                  onWorkspaceChange={setWorkspace}
-                  onSaveVersion={versionHistory.saveNewVersion}
-                  onGoToProfile={() => navigateTo('profile')}
-                  onGoToPlans={() => navigateTo('plans')}
-                  entitlements={entitlements}
-                  autoSaveVersions={settings.autoSaveVersions !== false}
-                  onNotify={pushToast}
-                />
-              )}
+                {activePage === 'studio' && (
+                  <TailoringStudio
+                    profile={masterProfile.profile}
+                    profileStats={masterProfile.stats}
+                    workspace={workspace}
+                    onWorkspaceChange={setWorkspace}
+                    onSaveVersion={versionHistory.saveNewVersion}
+                    onGoToProfile={() => navigateTo('profile')}
+                    onGoToPlans={() => navigateTo('plans')}
+                    entitlements={entitlements}
+                    autoSaveVersions={settings.autoSaveVersions !== false}
+                    onNotify={pushToast}
+                  />
+                )}
 
-              {activePage === 'history' && (
-                <VersionHistoryPage
-                  profile={masterProfile.profile}
-                  versions={versionHistory.versions}
-                  settings={settings}
-                  onOpenVersion={handleOpenVersion}
-                  onDuplicateVersion={versionHistory.duplicateVersion}
-                  onUpdateVersionTracking={versionHistory.updateVersionTracking}
-                  onDeleteVersion={versionHistory.deleteVersion}
-                  onRestoreBackup={(restored) => {
-                    masterProfile.commitProfile(restored.profile);
-                    versionHistory.commitVersions(restored.versions);
-                    replaceSettings(restored.settings);
-                  }}
-                  onResetAllData={handleResetAllData}
-                  onGoToStudio={() => navigateTo('studio')}
-                  onGoToPlans={() => navigateTo('plans')}
-                  entitlements={entitlements}
-                  onNotify={pushToast}
-                />
-              )}
+                {activePage === 'history' && (
+                  <VersionHistoryPage
+                    profile={masterProfile.profile}
+                    versions={versionHistory.versions}
+                    settings={settings}
+                    onOpenVersion={handleOpenVersion}
+                    onDuplicateVersion={versionHistory.duplicateVersion}
+                    onUpdateVersionTracking={versionHistory.updateVersionTracking}
+                    onDeleteVersion={versionHistory.deleteVersion}
+                    onRestoreBackup={(restored) => {
+                      masterProfile.commitProfile(restored.profile);
+                      versionHistory.commitVersions(restored.versions);
+                      replaceSettings(restored.settings);
+                    }}
+                    onResetAllData={handleResetAllData}
+                    onGoToStudio={() => navigateTo('studio')}
+                    onGoToPlans={() => navigateTo('plans')}
+                    entitlements={entitlements}
+                    onNotify={pushToast}
+                  />
+                )}
 
-              {activePage === 'plans' && (
-                <PlansBillingPage
-                  account={account}
-                  entitlements={entitlements}
-                  planConfigs={planConfigs}
-                  usageEvents={usageEvents}
-                  savedVersionsCount={versionHistory.versions.length}
-                  onNavigateToAdmin={
-                    entitlements.canAccessAdminConsole ? () => navigateTo('admin') : undefined
-                  }
-                />
-              )}
+                {activePage === 'plans' && (
+                  <PlansBillingPage
+                    account={account}
+                    entitlements={entitlements}
+                    planConfigs={planConfigs}
+                    usageEvents={usageEvents}
+                    savedVersionsCount={versionHistory.versions.length}
+                    onNavigateToAdmin={
+                      entitlements.canAccessAdminConsole ? () => navigateTo('admin') : undefined
+                    }
+                  />
+                )}
 
-              {activePage === 'account' && (
-                <AccountProfilePage
-                  account={account}
-                  entitlements={entitlements}
-                  profile={masterProfile.profile}
-                  profileStats={masterProfile.stats}
-                  versions={versionHistory.versions}
-                  usageEvents={usageEvents}
-                  averageVerificationScore={versionHistory.averageVerificationScore}
-                  onUpdateDisplayName={(displayName) => updateAccountProfile({ displayName })}
-                  onNavigate={navigateTo}
-                  onNotify={pushToast}
-                />
-              )}
+                {activePage === 'account' && (
+                  <AccountProfilePage
+                    account={account}
+                    entitlements={entitlements}
+                    profile={masterProfile.profile}
+                    profileStats={masterProfile.stats}
+                    versions={versionHistory.versions}
+                    usageEvents={usageEvents}
+                    averageVerificationScore={versionHistory.averageVerificationScore}
+                    onUpdateDisplayName={(displayName) => updateAccountProfile({ displayName })}
+                    onNavigate={navigateTo}
+                    onNotify={pushToast}
+                  />
+                )}
 
-              {activePage === 'settings' && (
-                <SettingsPage
-                  account={account}
-                  entitlements={entitlements}
-                  profile={masterProfile.profile}
-                  versions={versionHistory.versions}
-                  settings={settings}
-                  onSetTheme={setTheme}
-                  onUpdateSettings={updateSettings}
-                  onResetSettings={resetSettings}
-                  onRestoreBackup={(restored) => {
-                    masterProfile.commitProfile(restored.profile);
-                    versionHistory.commitVersions(restored.versions);
-                    replaceSettings(restored.settings);
-                  }}
-                  onResetAllData={handleResetAllData}
-                  onSignOut={() => void signOutUser()}
-                  onNotify={pushToast}
-                />
-              )}
+                {activePage === 'settings' && (
+                  <SettingsPage
+                    account={account}
+                    entitlements={entitlements}
+                    profile={masterProfile.profile}
+                    versions={versionHistory.versions}
+                    settings={settings}
+                    onSetTheme={setTheme}
+                    onUpdateSettings={updateSettings}
+                    onResetSettings={resetSettings}
+                    onRestoreBackup={(restored) => {
+                      masterProfile.commitProfile(restored.profile);
+                      versionHistory.commitVersions(restored.versions);
+                      replaceSettings(restored.settings);
+                    }}
+                    onResetAllData={handleResetAllData}
+                    onSignOut={() => void signOutUser()}
+                    onNotify={pushToast}
+                  />
+                )}
 
-              {activePage === 'admin' && (
-                <AdminConsolePage
-                  actor={account}
-                  entitlements={entitlements}
-                  planConfigs={planConfigs}
-                  onNotify={pushToast}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
+                {activePage === 'admin' && (
+                  <AdminConsolePage
+                    actor={account}
+                    entitlements={entitlements}
+                    planConfigs={planConfigs}
+                    onNotify={pushToast}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </Suspense>
         </main>
 
-        <SiteFooter variant="compact" />
+        <SiteFooter variant="compact" onNavigatePath={navigatePath} />
 
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>

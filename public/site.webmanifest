@@ -1,0 +1,21 @@
+{
+  "name": "Gen1Resume",
+  "short_name": "Gen1Resume",
+  "description": "Fact-verified AI resume tailoring platform for honest, ATS-compatible 1-page resumes.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F9F8F4",
+  "theme_color": "#0B0B0C",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
