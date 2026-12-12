@@ -126,16 +126,27 @@ const PLAN_DESCRIPTIONS: Record<string, string> = {
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 export const AuthGate: React.FC<{
+  theme?: 'light' | 'dark';
   signingIn: boolean;
   authError: string | null;
+  onPreloadSignIn?: () => void;
   onSignIn: () => void;
   onDismissError: () => void;
   onNavigatePath?: (path: string) => void;
-}> = ({ signingIn, authError, onSignIn, onDismissError, onNavigatePath }) => {
+}> = ({
+  theme = 'light',
+  signingIn,
+  authError,
+  onPreloadSignIn,
+  onSignIn,
+  onDismissError,
+  onNavigatePath,
+}) => {
   const [activePresetId, setActivePresetId] = useState<RolePresetId>('marketing');
   const [openFaqId, setOpenFaqId] = useState<string | null>(FAQ_ITEMS[0]?.id ?? null);
   const [stageImgFailed, setStageImgFailed] = useState(false);
   const [editorialImgFailed, setEditorialImgFailed] = useState(false);
+  const isDark = theme === 'dark';
 
   const preset = RESUME_PRESETS.find((p) => p.id === activePresetId) ?? RESUME_PRESETS[0];
 
@@ -215,6 +226,8 @@ export const AuthGate: React.FC<{
           <div className="flex items-center shrink-0">
             <button
               type="button"
+              onPointerEnter={onPreloadSignIn}
+              onFocus={onPreloadSignIn}
               onClick={onSignIn}
               disabled={signingIn}
               className="min-h-[40px] sm:min-h-0 sm:h-9 px-4 rounded-full text-xs font-medium bg-[#0B0B0C] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B] dark:hover:bg-zinc-200 transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B0B0C] dark:focus-visible:ring-white focus-visible:ring-offset-2"
@@ -240,12 +253,7 @@ export const AuthGate: React.FC<{
           </div>
 
           <div className="relative z-10 max-w-[1220px] mx-auto px-4 sm:px-8 pt-10 sm:pt-20 pb-8 sm:pb-14 text-center">
-            <motion.div
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
-              className="max-w-3xl mx-auto flex flex-col items-center"
-            >
+            <div className="max-w-3xl mx-auto flex flex-col items-center">
               <h1 className="font-display text-[clamp(2.35rem,8vw,5.4rem)] font-semibold tracking-[-0.042em] leading-[0.98] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
                 The resume that{' '}
                 <span className="bg-gradient-to-r from-[#0B0B0C] via-[#1E3A34] to-[#047857] dark:from-white dark:via-zinc-200 dark:to-emerald-300 bg-clip-text text-transparent">
@@ -253,14 +261,9 @@ export const AuthGate: React.FC<{
                 </span>
               </h1>
 
-              <motion.p
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.55, delay: 0.08, ease: EASE_OUT_EXPO }}
-                className="mt-4 sm:mt-5 text-[15px] sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-xl leading-relaxed [text-wrap:balance]"
-              >
+              <p className="mt-4 sm:mt-5 text-[15px] sm:text-lg text-[#52525B] dark:text-[#A1A1AA] max-w-xl leading-relaxed [text-wrap:balance]">
                 Fact-verified AI resume tailoring. Store your real experience once and get a crisp, honest one-page ATS resume tailored to any job description in minutes.
-              </motion.p>
+              </p>
 
               {/* Auth Error Banner (Only When Active) */}
               <AnimatePresence>
@@ -287,17 +290,14 @@ export const AuthGate: React.FC<{
                 )}
               </AnimatePresence>
 
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.55, delay: 0.14, ease: EASE_OUT_EXPO }}
-                className="mt-7 sm:mt-8 w-full sm:w-auto flex justify-center"
-              >
+              <div className="mt-7 sm:mt-8 w-full sm:w-auto flex justify-center">
                 <motion.button
                   type="button"
                   whileHover={{ y: -1 }}
                   whileTap={{ scale: 0.985 }}
                   transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
+                  onPointerEnter={onPreloadSignIn}
+                  onFocus={onPreloadSignIn}
                   onClick={onSignIn}
                   disabled={signingIn}
                   className="group w-full sm:w-auto max-w-xs sm:max-w-none inline-flex items-center justify-center gap-2.5 min-h-[48px] px-7 rounded-full text-sm font-medium bg-[#0B0B0C] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B] dark:hover:bg-zinc-200 shadow-sm hover:shadow-md transition-all duration-150 whitespace-nowrap cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B0B0C] dark:focus-visible:ring-white focus-visible:ring-offset-2"
@@ -308,8 +308,8 @@ export const AuthGate: React.FC<{
                     aria-hidden="true"
                   />
                 </motion.button>
-              </motion.div>
-            </motion.div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -319,38 +319,23 @@ export const AuthGate: React.FC<{
           aria-label="Interactive one-page resume preview"
           className="max-w-[1220px] mx-auto px-3 sm:px-8 pb-16 sm:pb-24"
         >
-          <motion.div
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.12, ease: EASE_OUT_EXPO }}
-            className="relative rounded-[20px] sm:rounded-[32px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#EAE7DF] dark:bg-[#111113] px-3 sm:px-10 lg:px-14 pt-5 sm:pt-10 pb-6 sm:pb-12"
-          >
-            {/* Subtle Architectural Studio Daylight Backdrop */}
+          <div className="relative rounded-[20px] sm:rounded-[32px] overflow-hidden border border-black/[0.08] dark:border-white/[0.09] bg-[#EAE7DF] dark:bg-[#111113] px-3 sm:px-10 lg:px-14 pt-5 sm:pt-10 pb-6 sm:pb-12">
+            {/* Subtle Architectural Studio Daylight Backdrop (loads only the active theme image) */}
             {!stageImgFailed && (
-              <>
-                <img
-                  src={heroLightAtelier}
-                  alt=""
-                  aria-hidden="true"
-                  width={1600}
-                  height={1067}
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setStageImgFailed(true)}
-                  className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-45 dark:hidden"
-                />
-                <img
-                  src={heroDarkDesk}
-                  alt=""
-                  aria-hidden="true"
-                  width={1600}
-                  height={1067}
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setStageImgFailed(true)}
-                  className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-50 hidden dark:block"
-                />
-              </>
+              <img
+                src={isDark ? heroDarkDesk : heroLightAtelier}
+                alt=""
+                aria-hidden="true"
+                width={1600}
+                height={1067}
+                decoding="async"
+                fetchPriority="low"
+                referrerPolicy="no-referrer"
+                onError={() => setStageImgFailed(true)}
+                className={`pointer-events-none absolute inset-0 w-full h-full object-cover ${
+                  isDark ? 'opacity-50' : 'opacity-45'
+                }`}
+              />
             )}
             <div
               aria-hidden="true"
@@ -445,7 +430,7 @@ export const AuthGate: React.FC<{
                   >
                     {/* Summary */}
                     <div className="space-y-1.5">
-                      <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
+                      <p className="text-[10px] font-semibold tracking-[0.14em] text-[#52525B] uppercase">
                         Summary
                       </p>
                       <p className="text-[12.5px] sm:text-[13.5px] leading-[1.6] text-[#27272A]">
@@ -455,7 +440,7 @@ export const AuthGate: React.FC<{
 
                     {/* Experience */}
                     <div className="space-y-4">
-                      <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase border-b border-black/[0.08] pb-1.5">
+                      <p className="text-[10px] font-semibold tracking-[0.14em] text-[#52525B] uppercase border-b border-black/[0.08] pb-1.5">
                         Experience
                       </p>
 
@@ -468,7 +453,7 @@ export const AuthGate: React.FC<{
                               — {preset.northstarTitle}
                             </span>
                           </p>
-                          <span className="text-[11px] font-mono tabular-nums text-[#71717A] whitespace-nowrap">
+                          <span className="text-[11px] font-mono tabular-nums text-[#52525B] whitespace-nowrap">
                             2022 – Present · Seattle, WA
                           </span>
                         </div>
@@ -494,7 +479,7 @@ export const AuthGate: React.FC<{
                               — {preset.harborTitle}
                             </span>
                           </p>
-                          <span className="text-[11px] font-mono tabular-nums text-[#71717A] whitespace-nowrap">
+                          <span className="text-[11px] font-mono tabular-nums text-[#52525B] whitespace-nowrap">
                             2019 – 2022 · Portland, OR
                           </span>
                         </div>
@@ -515,7 +500,7 @@ export const AuthGate: React.FC<{
                     {/* Education & Skills Footer Inside Resume */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 sm:gap-5 pt-4 border-t border-black/[0.08]">
                       <div className="sm:col-span-5 space-y-1">
-                        <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
+                        <p className="text-[10px] font-semibold tracking-[0.14em] text-[#52525B] uppercase">
                           Education
                         </p>
                         <p className="text-[12.5px] font-medium text-[#09090B]">
@@ -527,7 +512,7 @@ export const AuthGate: React.FC<{
                       </div>
 
                       <div className="sm:col-span-7 space-y-1">
-                        <p className="text-[10px] font-semibold tracking-[0.14em] text-[#71717A] uppercase">
+                        <p className="text-[10px] font-semibold tracking-[0.14em] text-[#52525B] uppercase">
                           Core Skills
                         </p>
                         <p className="text-[12px] sm:text-[12.5px] leading-[1.6] text-[#27272A]">
@@ -540,15 +525,15 @@ export const AuthGate: React.FC<{
               </div>
 
               {/* Quiet Editorial Footnote Under The Physical Paper */}
-              <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-xs text-[#3F3F46] dark:text-zinc-300 px-1 text-center sm:text-left">
+              <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-1.5 text-xs text-[#27272A] dark:text-zinc-200 px-1 text-center sm:text-left">
                 <span>Formatted to fit cleanly on one page</span>
-                <span className="inline-flex items-center gap-1.5 text-[#047857] dark:text-emerald-400 font-medium">
+                <span className="inline-flex items-center gap-1.5 text-[#065F46] dark:text-emerald-300 font-medium">
                   <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>Every line stays true to your real work</span>
                 </span>
               </div>
             </div>
-          </motion.div>
+          </div>
         </section>
 
         {/* Graphical Problem -> Solution Diagram Section */}
@@ -559,7 +544,7 @@ export const AuthGate: React.FC<{
         >
           <div className="max-w-[1220px] mx-auto px-4 sm:px-8 py-16 sm:py-24 space-y-10 sm:space-y-14">
             <div className="max-w-2xl space-y-3">
-              <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
+              <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
                 Why Gen1Resume exists
               </p>
               <h2 className="font-display text-3xl sm:text-[42px] font-semibold tracking-[-0.035em] leading-[1.06] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
@@ -582,10 +567,10 @@ export const AuthGate: React.FC<{
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#71717A] dark:text-zinc-400">
+                    <span className="font-medium text-[#52525B] dark:text-zinc-400">
                       The Problem
                     </span>
-                    <span className="font-mono text-[11px] text-[#71717A] dark:text-zinc-500">
+                    <span className="font-mono text-[11px] text-[#52525B] dark:text-zinc-400">
                       Before Gen1Resume
                     </span>
                   </div>
@@ -600,14 +585,14 @@ export const AuthGate: React.FC<{
                     {/* Top Origin Node */}
                     <div className="w-full max-w-[260px] rounded-lg border border-black/[0.1] dark:border-white/[0.12] bg-white dark:bg-[#151518] px-4 py-3 flex items-center gap-3">
                       <FileText
-                        className="w-4 h-4 text-[#71717A] dark:text-zinc-400 shrink-0"
+                        className="w-4 h-4 text-[#52525B] dark:text-zinc-400 shrink-0"
                         aria-hidden="true"
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-[#0B0B0C] dark:text-white truncate">
                           One Old Resume
                         </p>
-                        <p className="text-[11px] text-[#71717A] dark:text-zinc-400 truncate">
+                        <p className="text-[11px] text-[#52525B] dark:text-zinc-400 truncate">
                           Same wording for every job
                         </p>
                       </div>
@@ -654,10 +639,10 @@ export const AuthGate: React.FC<{
                     <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="rounded-lg border border-black/[0.08] dark:border-white/[0.09] bg-white dark:bg-[#151518] p-3.5 space-y-1.5">
                         <div className="flex items-center gap-2 text-xs font-semibold text-[#27272A] dark:text-zinc-200">
-                          <Clock className="w-3.5 h-3.5 text-[#71717A] shrink-0" aria-hidden="true" />
+                          <Clock className="w-3.5 h-3.5 text-[#52525B] shrink-0" aria-hidden="true" />
                           <span>Manual Rewriting</span>
                         </div>
-                        <p className="text-[11px] text-[#71717A] dark:text-zinc-400 leading-relaxed">
+                        <p className="text-[11px] text-[#52525B] dark:text-zinc-400 leading-relaxed">
                           Hours spent editing every time you apply for a different role.
                         </p>
                       </div>
@@ -736,7 +721,7 @@ export const AuthGate: React.FC<{
                     <span className="font-medium text-[#047857] dark:text-emerald-400">
                       The Solution
                     </span>
-                    <span className="font-mono text-[11px] text-[#71717A] dark:text-zinc-400">
+                    <span className="font-mono text-[11px] text-[#52525B] dark:text-zinc-400">
                       With Gen1Resume
                     </span>
                   </div>
@@ -759,7 +744,7 @@ export const AuthGate: React.FC<{
                           <p className="text-xs font-semibold text-[#0B0B0C] dark:text-white truncate">
                             Your Real History
                           </p>
-                          <p className="text-[11px] text-[#71717A] dark:text-zinc-400 truncate">
+                          <p className="text-[11px] text-[#52525B] dark:text-zinc-400 truncate">
                             Saved once in your profile
                           </p>
                         </div>
@@ -774,7 +759,7 @@ export const AuthGate: React.FC<{
                           <p className="text-xs font-semibold text-[#0B0B0C] dark:text-white truncate">
                             Any Job Listing
                           </p>
-                          <p className="text-[11px] text-[#71717A] dark:text-zinc-400 truncate">
+                          <p className="text-[11px] text-[#52525B] dark:text-zinc-400 truncate">
                             Paste the role you want
                           </p>
                         </div>
@@ -904,30 +889,21 @@ export const AuthGate: React.FC<{
               >
                 <div className="relative aspect-[4/3] rounded-2xl overflow-hidden border border-black/[0.07] dark:border-white/[0.09] bg-[#EAE7DF] dark:bg-[#141417]">
                   {!editorialImgFailed ? (
-                    <>
-                      <img
-                        src={heroLightAtelier}
-                        alt="Minimalist sunlit architectural workspace with crisp archival paper"
-                        width={1600}
-                        height={1067}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() => setEditorialImgFailed(true)}
-                        className="w-full h-full object-cover dark:hidden"
-                      />
-                      <img
-                        src={heroDarkDesk}
-                        alt="Minimalist obsidian architectural desk with a clean sheet of archival paper"
-                        width={1600}
-                        height={1067}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={() => setEditorialImgFailed(true)}
-                        className="w-full h-full object-cover hidden dark:block"
-                      />
-                    </>
+                    <img
+                      src={isDark ? heroDarkDesk : heroLightAtelier}
+                      alt={
+                        isDark
+                          ? 'Minimalist obsidian architectural desk with a clean sheet of archival paper'
+                          : 'Minimalist sunlit architectural workspace with crisp archival paper'
+                      }
+                      width={1600}
+                      height={1067}
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                      onError={() => setEditorialImgFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <div
                       aria-hidden="true"
@@ -940,7 +916,7 @@ export const AuthGate: React.FC<{
               {/* Right: Unboxed Hairline Editorial Steps */}
               <div className="lg:col-span-6 space-y-6 sm:space-y-8">
                 <div className="space-y-2.5">
-                  <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
+                  <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
                     How it works
                   </p>
                   <h2 className="font-display text-3xl sm:text-[40px] font-semibold tracking-[-0.035em] leading-[1.06] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
@@ -967,7 +943,7 @@ export const AuthGate: React.FC<{
                     },
                   ].map((step) => (
                     <li key={step.num} className="py-5 sm:py-6 flex items-baseline gap-4 sm:gap-6">
-                      <span className="font-mono text-xs tabular-nums text-[#71717A] dark:text-[#A1A1AA] shrink-0">
+                      <span className="font-mono text-xs tabular-nums text-[#52525B] dark:text-[#A1A1AA] shrink-0">
                         {step.num}
                       </span>
                       <div className="space-y-1">
@@ -994,7 +970,7 @@ export const AuthGate: React.FC<{
           <div className="max-w-[1220px] mx-auto px-4 sm:px-8 py-16 sm:py-24 space-y-10 sm:space-y-12">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
               <div className="space-y-2.5 max-w-xl">
-                <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Pricing</p>
+                <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">Pricing</p>
                 <h2 className="font-display text-3xl sm:text-[40px] font-semibold tracking-[-0.035em] leading-[1.06] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
                   {PAID_PLANS_AVAILABLE
                     ? 'Start free. Upgrade only when you need more.'
@@ -1004,6 +980,8 @@ export const AuthGate: React.FC<{
 
               <button
                 type="button"
+                onPointerEnter={onPreloadSignIn}
+                onFocus={onPreloadSignIn}
                 onClick={onSignIn}
                 disabled={signingIn}
                 className="group w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[44px] px-6 rounded-full text-sm font-medium bg-[#0B0B0C] text-white hover:bg-zinc-800 dark:bg-white dark:text-[#09090B] dark:hover:bg-zinc-200 transition-colors whitespace-nowrap shrink-0 self-start md:self-auto cursor-pointer disabled:opacity-50"
@@ -1035,7 +1013,7 @@ export const AuthGate: React.FC<{
                         <span className="font-display text-3xl font-semibold tabular-nums text-[#0B0B0C] dark:text-[#FAFAFA]">
                           ${plan.monthlyPriceUsd}
                         </span>
-                        <span className="text-xs text-[#71717A] dark:text-[#A1A1AA]">/month</span>
+                        <span className="text-xs text-[#52525B] dark:text-[#A1A1AA]">/month</span>
                       </div>
                       <p className="text-sm text-[#52525B] dark:text-[#A1A1AA] leading-relaxed">
                         {PLAN_DESCRIPTIONS[plan.planId] ?? plan.tagline}
@@ -1045,7 +1023,7 @@ export const AuthGate: React.FC<{
                       <p
                         className={`text-xs font-medium pt-3 border-t border-black/[0.06] dark:border-white/[0.08] ${
                           isPaidLocked
-                            ? 'text-[#71717A] dark:text-[#A1A1AA]'
+                            ? 'text-[#52525B] dark:text-[#A1A1AA]'
                             : 'text-[#047857] dark:text-emerald-400'
                         }`}
                       >
@@ -1066,7 +1044,7 @@ export const AuthGate: React.FC<{
         >
           <div className="max-w-[1220px] mx-auto px-4 sm:px-8 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16">
             <div className="lg:col-span-4 space-y-3">
-              <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">FAQ</p>
+              <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">FAQ</p>
               <h2 className="font-display text-3xl sm:text-[36px] font-semibold tracking-[-0.035em] leading-[1.08] [text-wrap:balance] text-[#0B0B0C] dark:text-[#FAFAFA]">
                 Clear answers before you start.
               </h2>
@@ -1100,7 +1078,7 @@ export const AuthGate: React.FC<{
                         {item.question}
                       </h3>
                       <ChevronDown
-                        className={`w-4 h-4 text-[#71717A] shrink-0 transition-transform duration-200 ${
+                        className={`w-4 h-4 text-[#52525B] shrink-0 transition-transform duration-200 ${
                           isOpen ? 'rotate-180' : ''
                         }`}
                         aria-hidden="true"

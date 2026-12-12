@@ -1,20 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-  type User,
-} from 'firebase/auth';
-import { auth, authPersistenceReady, googleProvider } from '../firebase';
-import {
-  bootstrapOrSyncUserAccount,
-  subscribePlanConfigs,
-  subscribeUserAccount,
-  subscribeUserUsageEvents,
-  updateOwnUserProfile,
-} from '../services/firestoreService';
-import { setGeminiAuthTokenProvider } from '../services/geminiService';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { User } from 'firebase/auth';
+import { normalizePathname } from '../seo/catalog';
 import type {
   EffectiveEntitlements,
   PlanConfigRecord,
@@ -24,6 +18,8 @@ import type {
 } from '../types/rbac';
 import { computeEntitlements, DEFAULT_PLAN_CONFIGS } from '../utils/rbac';
 import { formatFriendlyAccountError, formatFriendlyAuthError } from '../utils/authErrors';
+
+type AuthRuntimeModule = typeof import('../services/authRuntime');
 
 const SESSION_HINT_KEY = 'gen1resume:v1:session_hint';
 const ACCOUNT_CACHE_KEY = 'gen1resume:v1:account_cache';
@@ -55,7 +51,12 @@ function readCachedAccount(uid: string): UserAccountRecord | null {
     const raw = window.sessionStorage.getItem(ACCOUNT_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as UserAccountRecord;
-    if (parsed && typeof parsed === 'object' && parsed.uid === uid && typeof parsed.email === 'string') {
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.uid === uid &&
+      typeof parsed.email === 'string'
+    ) {
       return parsed;
     }
     return null;
@@ -77,6 +78,12 @@ function writeCachedAccount(record: UserAccountRecord | null): void {
   }
 }
 
+function shouldLoadAuthImmediately(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (readSessionHint()) return true;
+  return normalizePathname(window.location.pathname) === '/app';
+}
+
 interface AuthContextValue {
   firebaseUser: User | null;
   account: UserAccountRecord | null;
@@ -86,6 +93,7 @@ interface AuthContextValue {
   hasSessionHint: boolean;
   authError: string | null;
   signingIn: boolean;
+  preloadAuthRuntime: () => void;
   signInWithGoogle: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   updateAccountProfile: (patch: { displayName: string }) => Promise<void>;
@@ -96,33 +104,47 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialNeedsAuth = useMemo(() => shouldLoadAuthImmediately(), []);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [account, setAccount] = useState<UserAccountRecord | null>(null);
   const [planConfigs, setPlanConfigs] = useState<Record<PlanTier, PlanConfigRecord>>(
     DEFAULT_PLAN_CONFIGS
   );
   const [usageEvents, setUsageEvents] = useState<UsageEventRecord[]>([]);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState<boolean>(initialNeedsAuth);
   const [hasSessionHint, setHasSessionHint] = useState<boolean>(() => readSessionHint());
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Wire Bearer token provider for all /api/gemini/* server calls
-  useEffect(() => {
-    setGeminiAuthTokenProvider(async () => {
-      const current = auth.currentUser;
+  const runtimePromiseRef = useRef<Promise<AuthRuntimeModule> | null>(null);
+  const listenerInitializedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  const loadRuntime = useCallback((): Promise<AuthRuntimeModule> => {
+    if (!runtimePromiseRef.current) {
+      runtimePromiseRef.current = import('../services/authRuntime');
+    }
+    return runtimePromiseRef.current;
+  }, []);
+
+  const ensureAuthListener = useCallback(async (): Promise<AuthRuntimeModule> => {
+    const rt = await loadRuntime();
+    if (listenerInitializedRef.current || !mountedRef.current) {
+      return rt;
+    }
+    listenerInitializedRef.current = true;
+
+    rt.setGeminiAuthTokenProvider(async () => {
+      const current = rt.auth.currentUser;
       if (!current) return null;
       return current.getIdToken();
     });
-    return () => setGeminiAuthTokenProvider(null);
-  }, []);
 
-  useEffect(() => {
     let unsubAccount: (() => void) | null = null;
     let unsubPlans: (() => void) | null = null;
     let unsubUsage: (() => void) | null = null;
     let unsubAuth: (() => void) | null = null;
-    let cancelled = false;
     let latestRunId = 0;
 
     const cleanupSubscriptions = () => {
@@ -135,11 +157,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const attachLiveSubscriptions = (uid: string, runId: number) => {
-      if (cancelled || runId !== latestRunId) return;
-      unsubAccount = subscribeUserAccount(
+      if (!mountedRef.current || runId !== latestRunId) return;
+      unsubAccount = rt.subscribeUserAccount(
         uid,
         (nextAccount) => {
-          if (cancelled || runId !== latestRunId) return;
+          if (!mountedRef.current || runId !== latestRunId) return;
           setAccount(nextAccount);
           writeCachedAccount(nextAccount);
           setAuthError(null);
@@ -147,25 +169,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
         (err) => {
           console.warn('Account subscription error:', err);
-          if (!cancelled && runId === latestRunId) {
+          if (mountedRef.current && runId === latestRunId) {
             setAuthError(formatFriendlyAccountError(err));
           }
         }
       );
 
-      unsubPlans = subscribePlanConfigs(
+      unsubPlans = rt.subscribePlanConfigs(
         (nextPlans) => {
-          if (!cancelled && runId === latestRunId) setPlanConfigs(nextPlans);
+          if (mountedRef.current && runId === latestRunId) setPlanConfigs(nextPlans);
         },
         (err) => {
           console.error('Plan config subscription warning:', err);
         }
       );
 
-      unsubUsage = subscribeUserUsageEvents(
+      unsubUsage = rt.subscribeUserUsageEvents(
         uid,
         (nextEvents) => {
-          if (!cancelled && runId === latestRunId) setUsageEvents(nextEvents);
+          if (mountedRef.current && runId === latestRunId) setUsageEvents(nextEvents);
         },
         (err) => {
           console.error('Usage event subscription warning:', err);
@@ -173,82 +195,106 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
     };
 
-    void authPersistenceReady.finally(() => {
-      if (cancelled) return;
+    await rt.authPersistenceReady;
+    if (!mountedRef.current) return rt;
 
-      unsubAuth = onAuthStateChanged(auth, async (user) => {
-        const runId = ++latestRunId;
-        cleanupSubscriptions();
-        setFirebaseUser(user);
+    unsubAuth = rt.onAuthStateChanged(rt.auth, async (user) => {
+      const runId = ++latestRunId;
+      cleanupSubscriptions();
+      setFirebaseUser(user);
 
-        if (!user) {
-          setAccount(null);
-          setUsageEvents([]);
-          setPlanConfigs(DEFAULT_PLAN_CONFIGS);
-          writeSessionHint(false);
-          writeCachedAccount(null);
-          setHasSessionHint(false);
-          setAuthLoading(false);
-          return;
-        }
+      if (!user) {
+        setAccount(null);
+        setUsageEvents([]);
+        setPlanConfigs(DEFAULT_PLAN_CONFIGS);
+        writeSessionHint(false);
+        writeCachedAccount(null);
+        setHasSessionHint(false);
+        setAuthLoading(false);
+        return;
+      }
 
-        if (!user.emailVerified) {
-          setAuthError('Your Google account email must be verified before accessing Gen1Resume.');
-          setAccount(null);
-          writeSessionHint(false);
-          writeCachedAccount(null);
-          setHasSessionHint(false);
-          setAuthLoading(false);
-          return;
-        }
+      if (!user.emailVerified) {
+        setAuthError('Your Google account email must be verified before accessing Gen1Resume.');
+        setAccount(null);
+        writeSessionHint(false);
+        writeCachedAccount(null);
+        setHasSessionHint(false);
+        setAuthLoading(false);
+        return;
+      }
 
-        writeSessionHint(true);
-        setHasSessionHint(true);
-        setAuthError(null);
+      writeSessionHint(true);
+      setHasSessionHint(true);
+      setAuthError(null);
 
-        // Immediately hydrate from same-tab cache when refreshing so UI never drops to logged-out screen
-        const cached = readCachedAccount(user.uid);
-        if (cached) {
-          setAccount(cached);
-          setAuthLoading(false);
-        } else {
-          setAuthLoading(true);
-        }
+      // Immediately hydrate from same-tab cache when refreshing so UI never drops to logged-out screen
+      const cached = readCachedAccount(user.uid);
+      if (cached) {
+        setAccount(cached);
+        setAuthLoading(false);
+      } else {
+        setAuthLoading(true);
+      }
 
-        try {
-          const bootstrapped = await bootstrapOrSyncUserAccount(user);
-          if (cancelled || runId !== latestRunId) return;
-          setAccount(bootstrapped);
-          writeCachedAccount(bootstrapped);
+      try {
+        const bootstrapped = await rt.bootstrapOrSyncUserAccount(user);
+        if (!mountedRef.current || runId !== latestRunId) return;
+        setAccount(bootstrapped);
+        writeCachedAccount(bootstrapped);
+        attachLiveSubscriptions(user.uid, runId);
+      } catch (err) {
+        console.warn('Account initialization error:', err);
+        if (mountedRef.current && runId === latestRunId) {
           attachLiveSubscriptions(user.uid, runId);
-        } catch (err) {
-          console.warn('Account initialization error:', err);
-          if (!cancelled && runId === latestRunId) {
-            // Still attach live listeners so transient Firestore hiccups auto-recover without logging user out
-            attachLiveSubscriptions(user.uid, runId);
-            if (!cached) {
-              setAuthError(formatFriendlyAccountError(err));
-            }
+          if (!cached) {
+            setAuthError(formatFriendlyAccountError(err));
           }
-        } finally {
-          if (!cancelled && runId === latestRunId) setAuthLoading(false);
         }
-      });
+      } finally {
+        if (mountedRef.current && runId === latestRunId) setAuthLoading(false);
+      }
     });
 
-    return () => {
-      cancelled = true;
+    cleanupRef.current = () => {
       cleanupSubscriptions();
       unsubAuth?.();
+      rt.setGeminiAuthTokenProvider(null);
     };
-  }, []);
+
+    return rt;
+  }, [loadRuntime]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (initialNeedsAuth) {
+      void ensureAuthListener().catch((err) => {
+        console.warn('Auth runtime initialization failed:', err);
+        if (mountedRef.current) {
+          setAuthError('Unable to initialize authentication right now. Please refresh and try again.');
+          setAuthLoading(false);
+        }
+      });
+    }
+    return () => {
+      mountedRef.current = false;
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+      listenerInitializedRef.current = false;
+    };
+  }, [ensureAuthListener, initialNeedsAuth]);
+
+  const preloadAuthRuntime = useCallback(() => {
+    void loadRuntime();
+  }, [loadRuntime]);
 
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setSigningIn(true);
     setAuthError(null);
     try {
-      await authPersistenceReady;
-      await signInWithPopup(auth, googleProvider);
+      const rt = await ensureAuthListener();
+      await rt.authPersistenceReady;
+      await rt.signInWithPopup(rt.auth, rt.googleProvider);
       return true;
     } catch (err) {
       const friendlyMessage = formatFriendlyAuthError(err);
@@ -258,16 +304,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthError(friendlyMessage);
       return false;
     } finally {
-      setSigningIn(false);
+      if (mountedRef.current) {
+        setSigningIn(false);
+      }
     }
-  }, []);
+  }, [ensureAuthListener]);
 
   const signOutUser = useCallback(async () => {
     setAuthError(null);
     writeSessionHint(false);
     writeCachedAccount(null);
     setHasSessionHint(false);
-    await signOut(auth);
+    if (runtimePromiseRef.current) {
+      const rt = await runtimePromiseRef.current;
+      await rt.signOut(rt.auth);
+    }
   }, []);
 
   const updateAccountProfile = useCallback(
@@ -279,13 +330,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!nextName) {
         throw new Error('Display name cannot be empty.');
       }
-      await updateOwnUserProfile(account.uid, {
+      const rt = await ensureAuthListener();
+      await rt.updateOwnUserProfile(account.uid, {
         displayName: nextName,
         photoURL: account.photoURL,
       });
-      if (auth.currentUser) {
+      if (rt.auth.currentUser) {
         try {
-          await updateProfile(auth.currentUser, { displayName: nextName });
+          await rt.updateProfile(rt.auth.currentUser, { displayName: nextName });
         } catch {
           // Non-fatal if Auth profile sync is throttled; Firestore is the source of truth
         }
@@ -297,7 +349,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return updated;
       });
     },
-    [account]
+    [account, ensureAuthListener]
   );
 
   const getEntitlements = useCallback(
@@ -316,6 +368,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hasSessionHint,
       authError,
       signingIn,
+      preloadAuthRuntime,
       signInWithGoogle,
       signOutUser,
       updateAccountProfile,
@@ -331,6 +384,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hasSessionHint,
       authError,
       signingIn,
+      preloadAuthRuntime,
       signInWithGoogle,
       signOutUser,
       updateAccountProfile,

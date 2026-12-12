@@ -37,7 +37,7 @@ export const SiteFooter: React.FC<{
   if (variant === 'compact') {
     return (
       <footer className="border-t border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#09090B] py-5 no-print">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#71717A] dark:text-[#A1A1AA]">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#52525B] dark:text-[#A1A1AA]">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-1">
             <span className="font-display font-semibold text-[#0B0B0C] dark:text-[#FAFAFA]">
               Gen1Resume
@@ -126,7 +126,7 @@ export const SiteFooter: React.FC<{
               Fact-verified one-page ATS resumes tailored cleanly to every job—built around your real experience.
             </p>
 
-            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] pt-1">
+            <p className="text-xs text-[#52525B] dark:text-[#A1A1AA] pt-1">
               Designed &amp; built by{' '}
               <FooterLink
                 href="/about"
@@ -140,7 +140,7 @@ export const SiteFooter: React.FC<{
 
           {/* Product Pages */}
           <div className="md:col-span-2 space-y-3.5">
-            <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Product</p>
+            <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">Product</p>
             <nav aria-label="Product navigation" className="flex flex-col items-start gap-2.5 text-sm">
               <FooterLink
                 href="/ai-resume-tailoring"
@@ -175,7 +175,7 @@ export const SiteFooter: React.FC<{
 
           {/* Resources & Legal */}
           <div className="md:col-span-2 space-y-3.5">
-            <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Resources</p>
+            <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">Resources</p>
             <nav aria-label="Resources navigation" className="flex flex-col items-start gap-2.5 text-sm">
               <FooterLink
                 href="/guides"
@@ -217,7 +217,7 @@ export const SiteFooter: React.FC<{
 
           {/* Direct Contact Details */}
           <div className="md:col-span-4 space-y-3.5">
-            <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Contact</p>
+            <p className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">Contact</p>
             <div className="space-y-2.5">
               <a
                 href={`mailto:${CREATOR_EMAIL}`}
@@ -231,7 +231,7 @@ export const SiteFooter: React.FC<{
                   <span className="truncate">{CREATOR_EMAIL}</span>
                 </span>
                 <ArrowUpRight
-                  className="w-4 h-4 text-[#71717A] group-hover:text-[#0B0B0C] dark:group-hover:text-white transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0"
+                  className="w-4 h-4 text-[#52525B] group-hover:text-[#0B0B0C] dark:group-hover:text-white transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0"
                   aria-hidden="true"
                 />
               </a>
@@ -247,7 +247,7 @@ export const SiteFooter: React.FC<{
                   <span className="truncate">{CREATOR_NAME} on LinkedIn</span>
                 </span>
                 <ArrowUpRight
-                  className="w-4 h-4 text-[#71717A] group-hover:text-[#0B0B0C] dark:group-hover:text-white transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0"
+                  className="w-4 h-4 text-[#52525B] group-hover:text-[#0B0B0C] dark:group-hover:text-white transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0"
                   aria-hidden="true"
                 />
               </a>
@@ -256,7 +256,7 @@ export const SiteFooter: React.FC<{
         </div>
 
         {/* Bottom Copyright & Attribution Bar */}
-        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#71717A] dark:text-[#A1A1AA] text-center sm:text-left">
+        <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#52525B] dark:text-[#A1A1AA] text-center sm:text-left">
           <span>
             © {year} Gen1Resume · {CREATOR_NAME}
           </span>

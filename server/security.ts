@@ -311,6 +311,7 @@ export function applySecurityHeaders(req: Request, res: Response, next: NextFunc
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader('Content-Security-Policy', buildContentSecurityPolicy(isProduction));
 
   const forwardedProto = req.headers['x-forwarded-proto'];
@@ -319,7 +320,10 @@ export function applySecurityHeaders(req: Request, res: Response, next: NextFunc
     forwardedProto === 'https' ||
     (Array.isArray(forwardedProto) && forwardedProto.includes('https'));
   if (isHttps) {
-    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader(
+      'Strict-Transport-Security',
+      'max-age=31536000; includeSubDomains; preload'
+    );
   }
   next();
 }

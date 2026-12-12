@@ -6,6 +6,11 @@ import App from './App';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { AuthProvider } from './contexts/AuthContext';
 
+const googleFontsLink = document.getElementById('google-fonts-css') as HTMLLinkElement | null;
+if (googleFontsLink && googleFontsLink.media !== 'all') {
+  googleFontsLink.media = 'all';
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

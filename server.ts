@@ -380,6 +380,10 @@ async function startServer(): Promise<void> {
         if (!rendered.isIndexable) {
           res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         }
+        res.setHeader(
+          'Link',
+          '</sitemap.xml>; rel="sitemap"; type="application/xml", </llms.txt>; rel="describedby"; type="text/markdown"'
+        );
         res.status(rendered.statusCode).setHeader('Content-Type', 'text/html; charset=utf-8');
         res.send(rendered.html);
       } catch (err) {
@@ -394,8 +398,23 @@ async function startServer(): Promise<void> {
       ? fs.readFileSync(prodTemplatePath, 'utf-8')
       : '';
 
-    // Disable automatic index.html serving so "/" also runs through SEO head + prerender injection
-    app.use(express.static(distPath, { index: false }));
+    // Disable automatic index.html serving so "/" also runs through SEO head + prerender injection.
+    // Set long immutable cache lifetimes on Vite's content-hashed /assets/* files.
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (
+            /\.(svg|ico|png|jpg|jpeg|webp|woff2|webmanifest)$/i.test(normalized)
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      })
+    );
 
     app.get('*', (req: Request, res: Response) => {
       const rendered = renderSeoHtmlDocument({
@@ -406,6 +425,11 @@ async function startServer(): Promise<void> {
       if (!rendered.isIndexable) {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       }
+      res.setHeader(
+        'Link',
+        '</sitemap.xml>; rel="sitemap"; type="application/xml", </llms.txt>; rel="describedby"; type="text/markdown"'
+      );
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       res.status(rendered.statusCode).setHeader('Content-Type', 'text/html; charset=utf-8');
       res.send(rendered.html);
     });

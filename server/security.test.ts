@@ -133,9 +133,10 @@ test('applySecurityHeaders sets iframe-safe CSP and sets HSTS only on HTTPS', ()
   assert.equal(headers.get('x-content-type-options'), 'nosniff');
   assert.ok(headers.get('content-security-policy')?.includes("object-src 'none'"));
   assert.ok(!headers.get('content-security-policy')?.includes('frame-ancestors'));
+  assert.equal(headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
   assert.equal(
     headers.get('strict-transport-security'),
-    'max-age=31536000; includeSubDomains'
+    'max-age=31536000; includeSubDomains; preload'
   );
 
   const prodCsp = buildContentSecurityPolicy(true);
